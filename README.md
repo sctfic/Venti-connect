@@ -2,6 +2,12 @@
 
 VentiDiagnostic est un firmware expérimental indépendant pour une centrale Venti’Connect à ESP32 classique. Le banc ESP32-S3 utilise sa propre image. Les deux cibles sont incompatibles.
 
+## Comprendre la carte
+
+- [Schéma fonctionnel, broches et partitions](doc/README.md)
+- [Sondes, adresses I²C et décodage des mesures](doc/capteurs.md)
+- [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
+
 ## Version 0.3.0
 
 Cette version de diagnostic maintient la ventilation à l’arrêt. Elle affiche les mesures filaires sur `/mesures`, la mémoire sur `/partitions` et les commandes de mise à jour et de récupération sur `/firmware`. Les valeurs ADC sont brutes. Les sondes I²C peuvent répondre de façon intermittente. Une mesure manquante vaut `null`.

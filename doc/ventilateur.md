@@ -1,0 +1,39 @@
+# Ventilateur et alimentation
+
+[Schéma et GPIO](README.md) · [Capteurs](capteurs.md)
+
+La 0.3.0 conserve les sorties au repos. Les séquences ci-dessous proviennent de l’analyse de l’application Boisurel. Il manque le schéma de puissance, la référence du moteur et les caractéristiques des entrées. Le connecteur du ventilateur ne doit pas être assimilé aux broches logiques de l’ESP32.
+
+## Signaux de commande
+
+| Signal | Observation dans le logiciel constructeur |
+|---|---|
+| GPIO 15 | Signal actif au niveau bas, associé à la mise sous tension. Niveau haut préchargé avant le passage en sortie. |
+| GPIO 4 | PWM au repos à zéro, fréquence de 25 kHz, 11 bits, canal LEDC 5. Valeurs numériques de 0 à 2 047. |
+| GPIO 13 | Entrée du compteur matériel PCNT, unité 0, canal 0. Le diagnostic compte les fronts montants. |
+| GPIO 25 | Entrée consultée avant la mise en marche. Son rôle électrique exact reste à déterminer. |
+| GPIO 33 | ADC principal utilisé pour surveiller l’alimentation. |
+| GPIO 34 | ADC associé au rail désigné « 12 V ». Une mesure nulle peut suivre la désactivation de ce rail. |
+
+Le constructeur initialise la sortie d’alimentation et le PWM vers `0x400e1932–0x400e197b`. La séquence observée à `0x400e1510–0x400e15fb` vérifie GPIO 25, active la commande puis surveille la tension pendant environ 500 ms. Elle désactive la commande si l’alimentation s’effondre. La fonction de réglage à `0x400d4b28–0x400d4b78` limite la hausse à 150 points par appel et applique un minimum de 300 pour une consigne non nulle. La fréquence des appels est déterminante pour la pente réelle.
+
+La fonction d’arrêt à `0x400dea20–0x400dea50` passe par le PIC, remet la consigne et le PWM à zéro, attend 20 ms, puis place GPIO 15 au niveau haut. L’effet précis sur les accessoires associés au PIC est à vérifier. Un rapport cyclique de 50 % ne garantit pas la moitié du régime mécanique.
+
+## Retour de rotation
+
+Le calcul observé à `0x400e383e–0x400e3884` est cohérent avec deux impulsions par tour. Pour une fenêtre réelle de `dt_ms` millisecondes et `N` fronts comptés, le régime estimé vaut `30 000 × N / dt_ms` en tr/min. Ainsi, 40 impulsions en une seconde donnent 1 200 tr/min. Le nombre de fronts par tour doit être vérifié sur le modèle de ventilateur présent.
+
+Le diagnostic distingue une mesure de zéro tour d’une absence de mesure. En cas d’erreur du compteur, le champ `ventilateur_tr_min` vaut `null`. Le comptage seul ne prouve pas que le débit d’air est suffisant.
+
+## Seuils bruts rencontrés
+
+| Situation | Valeurs et comportement observés | Repère mémoire |
+|---|---|---|
+| Démarrage général | Si GPIO 25 est bas et l’ADC 33 inférieur à 1 000, le logiciel d’origine attend une remontée à au moins 1 000. | `0x400e1a1c–0x400e1a6e` |
+| Mise sous tension moteur | Une lecture sur GPIO 33 inférieure à 400 pendant les premières 500 ms, ou inférieure à 1 000 à la fin, entraîne une désactivation sur le chemin étudié. | `0x400e1545–0x400e15b4` |
+| Surveillance en marche | Réduction de la commande en sous-tension, signalement d’une valeur supérieure à 2 800 sur la voie principale. | `0x400e332a–0x400e349d` |
+| Rail 12 V | Le logiciel teste une plage autour de 700 à 1 350 points sur GPIO 34 et compte les écarts répétés. | `0x400e32d9–0x400e3324` |
+
+Ces nombres correspondent à des lectures ADC sur l’exemplaire étudié. Ils ne constituent ni des tensions exprimées en volts ni une spécification constructeur. Avant toute commande en charge, vérifier les niveaux au reset, la polarité, la tension réelle du rail, le fonctionnement du PIC, le retour de rotation et les effets d’une perte de communication.
+
+Documentation technique · [LEDC Arduino-ESP32 2.0.17](https://github.com/espressif/arduino-esp32/blob/2.0.17/cores/esp32/esp32-hal-ledc.c) · [Compteur PCNT Espressif](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32/api-reference/peripherals/pcnt.html)
