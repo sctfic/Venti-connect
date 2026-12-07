@@ -250,6 +250,23 @@ async function answer(response){
  return text;
 }
 
+function reloadAfterUpdate(confirmedAt,expectedVersion){
+ const wait=Math.max(4000,10000-(performance.now()-confirmedAt));
+ const deadline=performance.now()+wait+45000;
+ async function check(){
+  try{
+   const page=await fetch('/update',{cache:'no-store',signal:AbortSignal.timeout(2500)});
+   if(page.ok&&(!expectedVersion||(await page.text()).includes("version='"+expectedVersion+"'"))){
+    location.reload();
+    return;
+   }
+  }catch{/* La carte peut être en cours de redémarrage. */}
+  if(performance.now()<deadline)setTimeout(check,2000);
+  else message.textContent='La mise à jour a été envoyée. Recharge la page pour vérifier la version active.';
+ }
+ setTimeout(check,wait);
+}
+
 async function verifyReference(file,required){
  if(file instanceof Blob ? file.size!==referenceSize : file.byteLength!==referenceSize){
   if(required)throw Error('La taille du fichier Boisurel ne correspond pas à la référence.');
@@ -262,8 +279,9 @@ async function verifyReference(file,required){
  return true;
 }
 
-async function install(path,file,prompt,replace=false){
+async function install(path,file,prompt,replace=false,expectedVersion=''){
  if(!confirm(prompt)){message.textContent='Opération annulée.';return false}
+ const confirmedAt=performance.now();
  message.textContent=file===undefined?'Demande de redémarrage en cours. Maintiens l’alimentation.':
                                      'Installation en cours. Maintiens l’alimentation.';
  const response=await postImage(path,file,replace).catch(error=>{
@@ -271,6 +289,10 @@ async function install(path,file,prompt,replace=false){
   throw error;
  });
  message.textContent=await answer(response);
+ if(path==='/update'||path==='/update/github'){
+  message.textContent='Mise à jour reçue. La page se rechargera après le redémarrage.';
+  reloadAfterUpdate(confirmedAt,expectedVersion);
+ }
  return true;
 }
 
@@ -287,7 +309,8 @@ el('auto').onclick=()=>perform(async()=>{
  }
  message.textContent='Contrôle du paquet avant écriture…';
  await answer(await postImage('/update/check',data));
- return install('/update/github',data,'Installer la version '+next.join('.')+' et redémarrer ?',true);
+ const nextVersion=next.join('.');
+ return install('/update/github',data,'Installer la version '+nextVersion+' et redémarrer ?',true,nextVersion);
 });
 
 form.onsubmit=event=>{

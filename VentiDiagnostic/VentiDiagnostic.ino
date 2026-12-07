@@ -18,7 +18,7 @@ struct LocalActionRejection {
 };
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.7"
+#define VENTI_VERSION "0.4.8"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3

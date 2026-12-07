@@ -8,6 +8,10 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Sondes, adresses I²C et décodage des mesures](doc/capteurs.md)
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 
+## Version 0.4.8
+
+Après confirmation d’une mise à jour, la page commence à vérifier le retour de la centrale au bout d’environ dix secondes. Elle se recharge automatiquement dès que le transfert a abouti et que la centrale a redémarré.
+
 ## Version 0.4.7
 
 Ouvre la centrale en HTTP avec son adresse IP ou avec le nom DNS de ton choix qui pointe vers elle. En passant par un nom, la page s’ouvre automatiquement à l’adresse IP actuelle de la centrale et les formulaires utilisent cette adresse. Pour installer la 0.4.7 depuis une version antérieure, ouvre d’abord `/update` à l’adresse IP.
