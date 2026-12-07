@@ -18,7 +18,7 @@ struct LocalActionRejection {
 };
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.8"
+#define VENTI_VERSION "0.4.9"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -385,7 +385,7 @@ static esp_err_t measures(httpd_req_t *request) {
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "application/json");
 #if CONFIG_IDF_TARGET_ESP32
-    char inside[96], intake[96], json[1120];
+    char inside[96], intake[96], json[1200];
     portENTER_CRITICAL(&sampleLock);
     const unsigned long measured = lastSampleTime;
     const unsigned long sequence = sampleSequence, duration = lastSampleDuration;
@@ -407,8 +407,11 @@ static esp_err_t measures(httpd_req_t *request) {
     const unsigned panel = readingAdc(32), outside = readingAdc(35);
     const unsigned supply = readingAdc(33), rail = readingAdc(34);
     const unsigned supplySenseMv = analogReadMilliVolts(33);
+    const unsigned railSenseMv = railPinMilliVolts(rail);
     const int gpio25 = digitalRead(25);
     char speed[16] = "null", panelC[16], outsideC[16], supplyV[16], roof[48] = "null";
+    char railV[16], railPinMv[12] = "null";
+    if (railSenseMv) snprintf(railPinMv, sizeof(railPinMv), "%u", railSenseMv);
     char configuredHz[12] = "null";
     if (configuredFrequency) snprintf(configuredHz, sizeof(configuredHz), "%lu", static_cast<unsigned long>(configuredFrequency));
     const int rpm = fanRpm.load();
@@ -420,11 +423,13 @@ static esp_err_t measures(httpd_req_t *request) {
     const double mainVolts = supply && supply < 4095 && supplySenseMv && mainDividerRatio
         ? supplySenseMv * mainDividerRatio / 1000.0 : NAN;
     formatAnalogNumber(supplyV, sizeof(supplyV), mainVolts);
-    snprintf(json, sizeof(json),
+    formatAnalogNumber(railV, sizeof(railV), railVoltage(railSenseMv));
+    const int length = snprintf(json, sizeof(json),
              "{\"interieur\":%s,\"air_entrant\":%s,\"exterieur\":%s,\"lecture_en_cours\":%s,"
              "\"adc_brut_12_bits\":{\"thermistance_panneau\":%u,\"thermistance_exterieure\":%u,"
              "\"alimentation_principale\":%u,\"ligne_12V\":%u},"
-             "\"analogique\":{\"panneau_C\":%s,\"exterieur_C\":%s,\"alimentation_V\":%s,\"gpio33_mV\":%u,\"alimentation_etalonnage\":%s},"
+             "\"analogique\":{\"panneau_C\":%s,\"exterieur_C\":%s,\"alimentation_V\":%s,\"gpio33_mV\":%u,\"alimentation_etalonnage\":%s,"
+             "\"ligne_12V_V\":%s,\"gpio34_mV\":%s,\"ligne_12V_etalonnage\":%s},"
              "\"ventilateur_tr_min\":%s,\"etat_gpio25\":%d,\"repos_moteur_configure\":%s,\"sous_tension_detectee\":%s,"
              "\"essai_moteur\":%s,\"consigne_pct\":%u,\"reste_essai_s\":%u,\"etat_moteur\":\"%s\","
              "\"i2c\":{\"hz\":%u,\"0x44\":\"%s\",\"0x45\":\"%s\",\"age_ms\":%lu,\"timeout_ms\":%u,"
@@ -434,12 +439,15 @@ static esp_err_t measures(httpd_req_t *request) {
              "\"duree_ms\":%lu,\"detail\":{\"0x44\":",
              inside, intake, roof, waiting ? "true" : "false", panel, outside, supply, rail,
              panelC, outsideC, supplyV, supplySenseMv, mainDividerRatio > 0 ? "true" : "false",
+             railV, railPinMv, railDividerRatio > 0 ? "true" : "false",
              speed, gpio25, motorIdleConfigured && !motorBusy ? "true" : "false",
              stockPowerLow(supply, gpio25 == HIGH) ? "true" : "false",
              motorBusy ? "true" : "false", motorPercent.load(), secondsLeft(), motorStatus.load(),
              unsigned(frequency), result44.last().status, result45.last().status, age, unsigned(sensorTimeoutMs),
              busInitialized ? "true" : "false", configuredHz,
              sda, scl, sequence, measured, releasedSda, releasedScl, duration);
+    if (length < 0 || size_t(length) >= sizeof(json))
+        return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK) return ESP_FAIL;
     formatSensorDiagnostic(json, sizeof(json), result44);
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||

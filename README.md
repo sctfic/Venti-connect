@@ -8,6 +8,10 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Sondes, adresses I²C et décodage des mesures](doc/capteurs.md)
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 
+## Version 0.4.9
+
+La ligne 12 V affiche sa tension en volts à côté des points ADC. La valeur est estimée à partir du rail nominal tant que le rapport du pont diviseur est inconnu. L’animation du ventilateur varie en proportion de la consigne PWM reçue par la carte. Voir les [détails de la mesure](doc/ventilateur.md).
+
 ## Version 0.4.8
 
 Après confirmation d’une mise à jour, la page commence à vérifier le retour de la centrale au bout d’environ dix secondes. Elle se recharge automatiquement dès que le transfert a abouti et que la centrale a redémarré.

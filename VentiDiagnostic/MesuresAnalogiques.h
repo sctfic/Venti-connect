@@ -2,6 +2,7 @@
 
 #if CONFIG_IDF_TARGET_ESP32
 #include <cmath>
+#include <esp_adc_cal.h>
 
 #if __has_include("Alimentation.local.h")
 #include "Alimentation.local.h"
@@ -12,6 +13,32 @@
 #endif
 static constexpr double mainDividerRatio = VENTI_MAIN_DIVIDER_RATIO;
 static_assert(mainDividerRatio == 0.0 || mainDividerRatio >= 1.0, "Main supply divider ratio");
+
+#ifndef VENTI_12V_DIVIDER_RATIO
+#define VENTI_12V_DIVIDER_RATIO 0.0
+#endif
+static constexpr double railDividerRatio = VENTI_12V_DIVIDER_RATIO;
+static_assert(railDividerRatio == 0.0 || railDividerRatio >= 1.0, "12 V rail divider ratio");
+
+static unsigned railPinMilliVolts(unsigned raw) {
+    if (raw == 0 || raw >= 4095) return 0;
+    static const auto calibration = [] {
+        esp_adc_cal_characteristics_t result = {};
+        esp_adc_cal_characterize(ADC_UNIT_1, ADC_ATTEN_DB_11, ADC_WIDTH_BIT_12, 1100, &result);
+        return result;
+    }();
+    const unsigned mv = esp_adc_cal_raw_to_voltage(raw, &calibration);
+    return mv >= 150 && mv <= 2450 ? mv : 0;
+}
+
+static double railVoltage(unsigned senseMv) {
+    if (!senseMv) return NAN;
+    if (railDividerRatio > 0) return senseMv * railDividerRatio / 1000.0;
+
+    // Boisurel reported 12V1144 on this board with the rail on. Assume nominal 12 V at that point.
+    static const unsigned nominalSenseMv = railPinMilliVolts(1144);
+    return nominalSenseMv ? 12.0 * senseMv / nominalSenseMv : NAN;
+}
 
 // Stock curves at 0x400dae2c and 0x400db13c use the same constants.
 static double thermistorCelsius(unsigned raw, double low, double high) {

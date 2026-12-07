@@ -25,11 +25,11 @@ static const char homePage[] = UI_START R"HTML(
 .num{font-size:clamp(32px,4vw,46px);font-variant-numeric:tabular-nums;letter-spacing:-.045em;font-weight:620;margin:10px 0 4px}
 .num span{font-size:21px;letter-spacing:0;font-weight:450}.point{display:inline-grid;place-items:center;border-radius:50%;width:25px;height:25px;margin-right:8px;font-size:13px}
 .roof{background:#f6d1af}.inlet{background:#a1dfd0}.inside{background:#cae4fb}
-#blades{transform-origin:306px 131px}.spin{animation:turn 2s linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
+#blades{transform-origin:306px 131px}.spin{animation:turn var(--fan-turn,2s) linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}}@media(max-width:730px){.cards,.hero{grid-template-columns:1fr}.motor{padding-bottom:0}.house{max-width:430px;margin:auto}.cards .box{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:8px}.num{grid-area:1/2/3/3;margin:0}.cards h2{font-size:16px}.line{margin-bottom:14px;gap:0}nav{gap:12px}}
 .test,.details{margin-top:15px}.test h2,.details h2{font-size:19px}.test input{accent-color:#146552;padding:0;margin:14px 0 8px;cursor:pointer}.test output{color:#116552;font-size:22px;font-weight:650}
 .buttons{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}.buttons button{font-size:15px}.buttons #stop{background:#a0392a}.buttons #stop:disabled{background:#eee;color:#737373}.buttons p{font-size:14px}
-dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18px;margin-bottom:0}dt{font-size:14px;color:#516562}dd{margin:3px 0;font-size:20px;font-weight:600}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18px;margin-bottom:0}dt{font-size:14px;color:#516562}dd{margin:3px 0;font-size:20px;font-weight:600}dd small{display:block;font-weight:400}
 </style>
 <main><header><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#116552"/><path d="M7 17h16a4 4 0 10-4-4M11 22h12a4 4 0 11-4 4M9 12h4" fill="none" stroke="#e4f8ce" stroke-width="2.2" stroke-linecap="round"/></svg>Venti’Connect</div>
 <nav><a href="/update">Mise à jour et récupération</a></nav></header>
@@ -66,7 +66,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <p class="note">Bouger le curseur démarre le moteur. Chaque nouvelle consigne relance le délai de 30 s. Garde cette page ouverte.</p>
 <div class="buttons"><strong id="remaining">Prêt</strong><button id="stop" type="button" disabled>Arrêter</button><p id="motorMsg" role="status">Vérification de la carte…</p></div></section>
 <section class="box details"><div class="line"><h2>Capteurs et alimentation</h2><small>Valeurs brutes et converties</small></div>
-<dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Mesure sur GPIO 33</dt><dd id="supplySense">—</dd></div><div><dt>Ligne 12 V</dt><dd id="aux">—</dd></div>
+<dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Mesure sur GPIO 33</dt><dd id="supplySense">—</dd></div><div><dt>Ligne 12 V</dt><dd><span id="aux">—</span><small id="auxRaw"></small></dd></div>
 <div><dt>Entrée GPIO 25</dt><dd id="input">—</dd></div><div><dt>Sous-tension détectée</dt><dd id="low">—</dd></div><div><dt>Commande moteur</dt><dd id="command">—</dd></div><div><dt>Consigne active</dt><dd id="duty">—</dd></div></dl></section>
 <footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">Mesures JSON</a><a href="/partitions">Mémoire</a><a href="/reboot">Redémarrer</a></nav></footer>
 <noscript>Active JavaScript pour afficher les mesures ou ouvre la page Mesures JSON.</noscript>
@@ -92,7 +92,10 @@ function render(m,live){
  const supplyRaw=raw?.alimentation_principale;
  el('supplySense').textContent=Number.isFinite(supplyRaw)?
   supplyRaw+' points ADC'+(Number.isFinite(sense)&&sense>0?' · '+(sense/1000).toLocaleString('fr-FR',{maximumFractionDigits:3})+' V sur la broche':''):'—';
- el('aux').textContent=raw?.ligne_12V??'—';
+ const rail=conversion?.ligne_12V_V, railRaw=raw?.ligne_12V;
+ el('aux').textContent=Number.isFinite(rail)?(conversion.ligne_12V_etalonnage?'':'≈ ')+fmt(rail)+' V':'—';
+ el('auxRaw').textContent=Number.isFinite(railRaw)?railRaw+' points ADC'+
+  (conversion?.gpio34_mV===null?' · hors plage mesurable':''):'';
  el('input').textContent=m.etat_gpio25??'—';el('low').textContent=m.sous_tension_detectee==null?'—':m.sous_tension_detectee?'Oui':'Non';
  el('command').textContent=m.etat_moteur??'—';el('duty').textContent=Number.isFinite(m.consigne_pct)?m.consigne_pct+' %':'—';
  const available=typeof m.essai_moteur==='boolean';
@@ -105,7 +108,10 @@ function render(m,live){
  const n=m.ventilateur_tr_min, valid=Number.isFinite(n);
  el('motion').textContent=valid?(n>0?'En rotation':'À l’arrêt'):'État inconnu';
  el('rpm').textContent=(valid?n.toLocaleString('fr-FR'):'—')+' tr/min';
- el('blades').classList.toggle('spin',valid&&n>0);
+ const blades=el('blades'), pwm=m.consigne_pct;
+ const secondsPerTurn=Number.isFinite(pwm)&&pwm>0?2*20/pwm:2;
+ blades.style.setProperty('--fan-turn',secondsPerTurn+'s');
+ blades.classList.toggle('spin',valid&&n>0);
  const missing=!live?'Connexion interrompue':m.lecture_en_cours?'Première lecture…':'Sonde indisponible';
  const sensorStatus=status=>status==='scl_bas'?'Horloge I²C bloquée à l’état bas':
                            status==='sda_bas'?'Données I²C bloquées à l’état bas':missing;
