@@ -32,7 +32,7 @@ static const char homePage[] = UI_START R"HTML(
 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18px;margin-bottom:0}dt{font-size:14px;color:#516562}dd{margin:3px 0;font-size:20px;font-weight:600}
 </style>
 <main><header><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#116552"/><path d="M7 17h16a4 4 0 10-4-4M11 22h12a4 4 0 11-4 4M9 12h4" fill="none" stroke="#e4f8ce" stroke-width="2.2" stroke-linecap="round"/></svg>Venti’Connect</div>
-<nav><a href="/update">Mise à jour</a><a href="/firmware">Maintenance</a></nav></header>
+<nav><a href="/update">Mise à jour</a><a href="/firmware">Récupération</a></nav></header>
 
 <div class="line"><h1>Ventilation de la maison</h1><div id="fresh" role="status">Lecture des mesures…</div></div>
 <section class="hero"><div class="motor"><p class="caps">Moteur de ventilation</p><h2 id="motion">En attente</h2><p id="rpm">— tr/min</p><p class="note">Mode diagnostic. La régulation automatique est suspendue.</p></div>
@@ -43,21 +43,28 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <path d="M86 140L260 43 426 139V232H86Z" fill="#235257" stroke="#99bab3" stroke-width="2"/>
 <path d="M86 163H426V232H86Z" fill="#2e6064"/><path d="M86 163H426M198 163V232" stroke="#9fbfb6" stroke-width="2"/>
 <path d="M51 142L260 26 455 139" stroke="#ffc494" stroke-width="14" stroke-linejoin="round" fill="none"/><path d="M51 142L260 26" stroke="url(#tiles)" stroke-width="14" fill="none"/>
-<path d="M121 137L255 63M340 132H383M306 159V201H342" fill="none" stroke="#90d9c7" stroke-dasharray="5 6" stroke-linecap="round" stroke-width="2"/>
+<g stroke-linejoin="round" fill="none">
+<path d="M171 97L201 124Q209 131 222 131H284M328 131H369Q391 131 391 150V164" stroke="#0b3137" stroke-width="22"/>
+<path d="M171 97L201 124Q209 131 222 131H284M328 131H369Q391 131 391 150V164" stroke="#8abcb6" stroke-width="18"/>
+<path d="M171 94L201 121Q209 128 222 128H284M328 128H369Q394 128 394 150V164" stroke="#c8e4de" stroke-width="4"/>
+<path d="M182 95l-13 15m26-4-14 15m42 1v18m22-18v18m22-18v18m84-18v18m21-18v18m10 11h18" stroke="#42696b" stroke-width="2"/>
+<path d="M155 105L186 88M373 164h36" stroke="#c3ded7" stroke-width="5" stroke-linecap="round"/>
+<path d="M385 173q-12 23-40 26h-17" stroke="#90d9c7" stroke-dasharray="4 6" stroke-linecap="round" stroke-width="2"/>
+</g>
 <path d="M118 188h42v29h-42zM139 188v29M118 202h42M255 218v-17a5 5 0 015-5h28a5 5 0 015 5v17M247 221h54v-12h-54z" fill="none" stroke="#87b1ad" stroke-width="2"/>
 <circle cx="306" cy="131" r="29" fill="#143c40" stroke="#96dcc9" stroke-width="2.5"/>
 <g id="blades"><use href="#blade"/><use href="#blade" transform="rotate(90 306 131)"/><use href="#blade" transform="rotate(180 306 131)"/><use href="#blade" transform="rotate(270 306 131)"/></g><circle cx="306" cy="131" r="5" fill="#9de6c3"/>
-<circle cx="208" cy="109" r="14" fill="#f6d1af"/><circle cx="354" cy="128" r="14" fill="#a1dfd0"/><circle cx="369" cy="199" r="14" fill="#cae4fb"/>
-<g text-anchor="middle" fill="#193f43" font-size="15" font-weight="700"><text x="208" y="114">1</text><text x="354" y="133">2</text><text x="369" y="204">3</text></g></svg></section>
+<circle cx="219" cy="97" r="14" fill="#f6d1af"/><circle cx="331" cy="106" r="14" fill="#a1dfd0"/><circle cx="326" cy="199" r="14" fill="#cae4fb"/>
+<g text-anchor="middle" fill="#193f43" font-size="15" font-weight="700"><text x="219" y="102">1</text><text x="331" y="111">2</text><text x="326" y="204">3</text></g></svg></section>
 <section class="cards">
 <article class="box"><h2><span class="point roof">1</span>Sous les tuiles</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Sonde extérieure</p></article>
 <article class="box"><h2><span class="point inlet">2</span>Air au moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
-<article class="box"><h2><span class="point inside">3</span>Intérieur</h2><p class="num"><b id="home">—</b> <span>°C</span></p><p class="note" id="homeNote">Air de la maison</p></article>
+<article class="box"><h2><span class="point inside">3</span>Intérieur · filaire</h2><p class="num"><b id="home">—</b> <span>°C</span></p><p class="note" id="homeNote">Air de la maison</p></article>
 </section>
-<section class="box test"><div class="line"><h2>Essai manuel du moteur</h2><output id="target" for="slider">20 %</output></div>
-<label for="slider">Consigne PWM</label><input type="range" id="slider" min="15" max="50" value="20" step="1">
-<p class="note">De 15 à 50 % de commande électrique. Durée maximale de 60 s. Laisse cette page ouverte pendant le test.</p>
-<div class="buttons"><button id="start" type="button" disabled>Démarrer l’essai</button><button id="stop" type="button" disabled>Arrêter</button><p id="motorMsg" role="status">Vérification de la carte…</p></div></section>
+<section class="box test"><div class="line"><h2>Essai manuel du moteur</h2><strong id="testRpm">— tr/min</strong><output id="target" for="slider">20 %</output></div>
+<label for="slider">Consigne PWM</label><input type="range" id="slider" min="15" max="50" value="20" step="1" disabled>
+<p class="note">Bouger le curseur démarre le moteur. Chaque nouvelle consigne relance le délai de 30 s. Garde cette page ouverte.</p>
+<div class="buttons"><strong id="remaining">Prêt</strong><button id="stop" type="button" disabled>Arrêter</button><p id="motorMsg" role="status">Vérification de la carte…</p></div></section>
 <section class="box details"><div class="line"><h2>Capteurs et alimentation</h2><small>Lectures brutes sur 4 095</small></div>
 <dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Ligne 12 V</dt><dd id="aux">—</dd></div>
 <div><dt>Entrée GPIO 25</dt><dd id="input">—</dd></div><div><dt>Sous-tension détectée</dt><dd id="low">—</dd></div><div><dt>Commande moteur</dt><dd id="command">—</dd></div><div><dt>Consigne active</dt><dd id="duty">—</dd></div></dl></section>
@@ -75,7 +82,10 @@ function render(m,live){
  el('input').textContent=m.etat_gpio25??'—';el('low').textContent=m.sous_tension_detectee==null?'—':m.sous_tension_detectee?'Oui':'Non';
  el('command').textContent=m.etat_moteur??'—';el('duty').textContent=Number.isFinite(m.consigne_pct)?m.consigne_pct+' %':'—';
  const available=typeof m.essai_moteur==='boolean';
- el('start').disabled=!live||!available||active||m.essai_moteur||m.ventilateur_tr_min!==0||m.sous_tension_detectee||m.etat_gpio25!==1||!m.repos_moteur_configure;
+ el('slider').disabled=!live||!available||(!active&&(m.essai_moteur||m.ventilateur_tr_min!==0||m.sous_tension_detectee||m.etat_gpio25!==1||!m.repos_moteur_configure));
+ el('remaining').textContent=m.essai_moteur?(m.reste_essai_s??'—')+' s restantes':active?'En cours…':el('slider').disabled?'Indisponible':'Prêt';
+ el('testRpm').textContent=Number.isFinite(m.ventilateur_tr_min)?m.ventilateur_tr_min.toLocaleString('fr-FR')+' tr/min':'— tr/min';
+ if(active&&!busy&&m.essai_moteur===false&&performance.now()-began>1300)disarm();
  el('stop').disabled=!active&&!m.essai_moteur;
  if(!active&&!errorShown)el('motorMsg').textContent=live?(available?m.etat_moteur:'Banc de test sans moteur'):'Hors ligne';
  const n=m.ventilateur_tr_min, valid=Number.isFinite(n);
@@ -88,35 +98,50 @@ function render(m,live){
  sensor('roof',m.exterieur,!live?missing:Number.isFinite(m.exterieur?.temperature_C)?'Sonde extérieure':adc>0?'Conversion à étalonner':'Sonde indisponible');
  el('fresh').textContent=live?'Relevé à '+new Date().toLocaleTimeString('fr-FR'):'Connexion interrompue';
 }
-let active=false,errorShown=false,pulse=0,busy=false,refreshTimer=0,reading=false;
+let active=false,errorShown=false,pulse=0,busy=false,refreshTimer=0,reading=false,began=0,queued=false,debounce=0,epoch=0;
 async function refresh(){
  if(reading)return;reading=true;clearTimeout(refreshTimer);
  const c=new AbortController(),timer=setTimeout(()=>c.abort(),8000);
  try{const r=await fetch('/api/mesures',{cache:'no-store',signal:c.signal});if(!r.ok)throw Error();render(await r.json(),true)}
- catch{render({},false)}finally{reading=false;clearTimeout(timer);refreshTimer=setTimeout(refresh,active?1200:15000)}
+ catch{render({},false)}finally{reading=false;clearTimeout(timer);refreshTimer=setTimeout(refresh,active?950:5000)}
 }
 const slider=el('slider');
 function sendMotor(cmd){return fetch('/moteur',{method:'POST',headers:{'X-Venti-Motor':cmd},keepalive:cmd==='stop',signal:AbortSignal.timeout(4000)})}
-function disarm(){active=false;clearInterval(pulse);el('start').disabled=true}
+function disarm(){active=false;queued=false;busy=false;epoch++;clearInterval(pulse);clearTimeout(debounce);slider.disabled=true}
 async function change(cmd){
- if(busy&&cmd!=='stop')return;
- const stopping=cmd==='stop';if(stopping)disarm();
- busy=true;errorShown=false;el('start').disabled=true;
+ if(busy){queued=true;return}
+ const token=epoch;busy=true;errorShown=false;
  try{
   const r=await sendMotor(cmd);const text=await r.text();
+  if(token!==epoch)return;
   if(!r.ok)throw Error(text);
-  if(cmd.startsWith('start:')&&active){pulse=setInterval(()=>change('set:'+slider.value),1800)}
-  if(active||stopping)el('motorMsg').textContent=text;
+  if(cmd.startsWith('start:'))pulse=setInterval(()=>change('set:'+slider.value),1800);
+  el('motorMsg').textContent='Essai en cours';
  }catch(e){
+  if(token!==epoch)return;
   disarm();errorShown=true;el('motorMsg').textContent=e.message||'Liaison interrompue';
-  if(!stopping)sendMotor('stop').catch(()=>{});
- }finally{busy=false;setTimeout(refresh,250)}
+  sendMotor('stop').catch(()=>{});setTimeout(refresh,250);
+ }finally{
+  if(token===epoch){busy=false;if(queued&&active){queued=false;change('set:'+slider.value)}setTimeout(refresh,250)}
+ }
 }
-slider.oninput=()=>{el('target').textContent=slider.value+' %'};
-slider.onchange=()=>{if(active)change('set:'+slider.value)};
-el('start').onclick=()=>{if(!confirm('Démarrer le ventilateur pour un essai manuel ?'))return;active=true;el('stop').disabled=false;change('start:'+slider.value)};
-el('stop').onclick=()=>change('stop');
-window.addEventListener('pagehide',()=>{if(active){disarm();sendMotor('stop').catch(()=>{})}});
+slider.oninput=()=>{
+ el('target').textContent=slider.value+' %';clearTimeout(debounce);
+ el('stop').disabled=false;
+ debounce=setTimeout(()=>{
+  if(slider.disabled)return;
+  const start=!active;active=true;began=performance.now();
+  el('remaining').textContent='30 s restantes';
+  change((start?'start:':'set:')+slider.value);
+ },140);
+};
+el('stop').onclick=async()=>{
+ disarm();errorShown=false;el('motorMsg').textContent='Arrêt demandé…';
+ try{const r=await sendMotor('stop');el('motorMsg').textContent=await r.text()}
+ catch{el('motorMsg').textContent='Liaison perdue, vérifie le moteur.'}
+ setTimeout(refresh,250);
+};
+window.addEventListener('pagehide',()=>{const running=active;disarm();if(running)sendMotor('stop').catch(()=>{})});
 refresh();
 </script></html>)HTML";
 

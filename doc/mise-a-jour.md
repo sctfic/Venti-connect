@@ -1,12 +1,12 @@
-# Mise à jour et essais de la version 0.4.0
+# Mise à jour et essais de la version 0.4.1
 
 [Projet](../README.md) · [Schéma matériel](README.md)
 
-## Passer de la 0.3.0 à la 0.4.0
+## Passer de la 0.3.0 à la 0.4.1
 
-La première installation de la 0.4.0 passe par la page `/firmware` de la version précédente, avec sa clé locale et un fichier d’application ESP32 `.bin` compilé pour cette installation. Le bouton GitHub apparaît seulement après le passage en 0.4.0. La mise à jour réécrit l’emplacement inactif, qui peut encore contenir l’application du constructeur. Conserver une solution de récupération et vérifier la stabilité de l’alimentation avant de continuer.
+La première installation de la 0.4.1 passe par la page `/firmware` de la version précédente, avec sa clé locale et un fichier d’application ESP32 `.bin` compilé pour cette installation. Le bouton GitHub est disponible dès la 0.4.0. On peut passer directement de la 0.3.0 à la 0.4.1. La mise à jour réécrit l’emplacement inactif, qui peut encore contenir l’application du constructeur. Conserver une solution de récupération et vérifier la stabilité de l’alimentation avant de continuer.
 
-La 0.4.0 ne demande plus de confirmation de démarrage. Le chargeur peut néanmoins rejeter une application qui plante avant sa validation. La page `/firmware` conserve le retour à une application précédente et la restauration de l’image constructeur connue. La présence d’un fichier sur le PC ne suffit pas si le réseau devient inaccessible.
+La 0.4.1 ne demande plus de confirmation de démarrage. Le chargeur peut néanmoins rejeter une application qui plante avant sa validation. La page « Récupération » (`/firmware`) conserve le retour à une application précédente et la restauration de l’image constructeur connue. La présence d’un fichier sur le PC ne suffit pas si le réseau devient inaccessible.
 
 ## Deux méthodes depuis /update
 
@@ -17,10 +17,10 @@ Le paquet `.vcu` est destiné au bouton GitHub. Il ne se charge jamais directeme
 
 ## Préparer la distribution
 
-Le script `VentiDiagnostic/Distribuer.py` utilise Python et le module `cryptography`. Depuis la racine du projet, après compilation locale de la 0.4.0, exécuter la commande suivante.
+Le script `VentiDiagnostic/Distribuer.py` utilise Python et le module `cryptography`. Depuis la racine du projet, après compilation locale de la 0.4.1, exécuter la commande suivante.
 
 ```powershell
-python VentiDiagnostic/Distribuer.py esp32 0.4.0 .venti-build/ESP32-DHCP/VentiDiagnostic.esp32.bin
+python VentiDiagnostic/Distribuer.py esp32 0.4.1 .venti-build/ESP32-DHCP/VentiDiagnostic.esp32.bin
 ```
 
 Publier le seul paquet chiffré `distribution/esp32.vcu` avec les sources. Ne jamais publier `Distribution.local.h`, les fichiers de réseau, la sauvegarde du constructeur ou une image brute personnalisée. Une perte de la clé imposera une nouvelle installation manuelle. La protection des paquets ne protège pas les routes HTTP locales non authentifiées.
@@ -29,7 +29,7 @@ Le format VNT1 commence par 20 octets. Les quatre premiers codent la chaîne ASC
 
 ## Essais locaux
 
-Le curseur indique un rapport cyclique PWM. Il est limité ici à 15–50 % pour les premiers essais. L’utilisateur doit lancer explicitement l’essai. Le moteur démarre toujours au repos après un redémarrage. Une commande active expire après 60 secondes ou après 6 secondes sans renouvellement de la page. La perte du signal de vitesse, une entrée 25 inactive ou une tension hors plage entraînent une demande d’arrêt. L’essai bloque le redémarrage et les écritures OTA. Les limites de temps et la plage du curseur sont des choix du prototype, sans qualification sur le moteur réel.
+Le curseur indique un rapport cyclique PWM. Il est limité ici à 15–50 % pour les premiers essais. **Déplacer le curseur démarre l’essai sans autre validation.** Après un redémarrage, le moteur reste au repos. Chaque nouvelle valeur acceptée relance un délai de 30 secondes sur la carte. Les messages réguliers à consigne identique ne prolongent pas ce délai. La page indique le régime en tr/min et le temps restant (`reste_essai_s` dans le JSON). Le bouton « Arrêter » permet d’interrompre l’essai. La carte demande aussi l’arrêt après 6 secondes sans contact avec la page. La perte du signal de vitesse, une entrée 25 inactive ou une tension hors plage entraînent une demande d’arrêt. L’essai bloque le redémarrage et les écritures OTA. Les limites de temps et la plage du curseur sont des choix du prototype, sans qualification sur le moteur réel.
 
 Les lectures I²C sont séparées du serveur web et espacées d’environ 15 secondes. Après deux échecs simultanés des deux SHT, le programme réinitialise le bus et alterne entre 100 et 50 kHz. Le champ `i2c` de `/api/mesures` expose la fréquence, l’âge en millisecondes et le résultat du dernier essai par adresse. Une valeur `null` indique une lecture indisponible. Les erreurs possibles comprennent `nack`, `timeout`, `lecture_incomplete`, `crc` et `erreur_bus`. Pour la sonde intérieure, le résultat correspond à la dernière commande tentée.
 

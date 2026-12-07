@@ -11,7 +11,7 @@
 #include "Centrale.h"
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.0"
+#define VENTI_VERSION "0.4.1"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -543,11 +543,11 @@ static esp_err_t measures(httpd_req_t *request) {
              "\"adc_brut_12_bits\":{\"thermistance_panneau\":%u,"
              "\"thermistance_exterieure\":%u,\"alimentation_principale\":%u,\"ligne_12V\":%u},"
              "\"ventilateur_tr_min\":%s,\"etat_gpio25\":%d,\"repos_moteur_configure\":%s,\"sous_tension_detectee\":%s,"
-             "\"essai_moteur\":%s,\"consigne_pct\":%u,\"etat_moteur\":\"%s\","
+             "\"essai_moteur\":%s,\"consigne_pct\":%u,\"reste_essai_s\":%u,\"etat_moteur\":\"%s\","
              "\"i2c\":{\"hz\":%u,\"0x44\":\"%s\",\"0x45\":\"%s\",\"age_ms\":%lu}}",
              inside, intake, waiting ? "true" : "false", readingAdc(32), readingAdc(35), readingAdc(33), readingAdc(34), speed, digitalRead(25),
              motorIdleConfigured && !motorBusy ? "true" : "false", powerSampleOK() ? "false" : "true",
-             motorBusy ? "true" : "false", motorPercent.load(), motorStatus.load(),
+             motorBusy ? "true" : "false", motorPercent.load(), secondsLeft(), motorStatus.load(),
              unsigned(frequency), result44, result45, age);
 #else
     snprintf(json, sizeof(json), "{\"interieur\":%s,\"air_entrant\":%s,\"exterieur\":null,\"adc_brut_12_bits\":null,"

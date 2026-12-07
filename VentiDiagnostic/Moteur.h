@@ -17,6 +17,12 @@ static SemaphoreHandle_t motorMutex;
 static bool motorAvailable;
 static bool stopRequested;
 static unsigned long lastContact, motorStart, rampTick;
+static std::atomic<unsigned long> changedAt{0};
+static constexpr unsigned long testDuration = 30000UL;
+static unsigned secondsLeft() {
+    const unsigned long elapsed = millis() - changedAt.load();
+    return !motorBusy || elapsed >= testDuration ? 0 : (testDuration - elapsed + 999UL) / 1000UL;
+}
 static unsigned actualDuty;
 static bool powered;
 static bool setMotorDuty(unsigned duty) {
@@ -42,7 +48,7 @@ static void stepMotor() {
     const unsigned long now = millis();
     if (stopRequested || !motorAvailable) { stopMotor("arrêt manuel"); return; }
     if (now - lastContact >= 6000UL || WiFi.status() != WL_CONNECTED) { stopMotor("liaison perdue"); return; }
-    if (now - motorStart >= 60000UL) { stopMotor("fin de l’essai"); return; }
+    if (now - changedAt.load() >= testDuration) { stopMotor("fin de l’essai"); return; }
     const int rpm = fanRpm.load();
     if (!tachometerReady || rpm < 0) { stopMotor("compte-tours indisponible"); return; }
     if (digitalRead(25) != HIGH) { stopMotor("entrée 25 inactive"); return; }
@@ -120,9 +126,12 @@ static esp_err_t manualMotor(httpd_req_t *request) {
         if (motorBusy) stopRequested = true;
     } else if (!motorAvailable || !tachometerReady || fanRpm.load() < 0) error = "Compte-tours ou commande indisponible.";
     else if (start && (motorBusy || fanRpm.load() > 0)) error = "Le moteur doit être arrêté.";
-    else if (adjust && (!motorBusy || stopRequested || millis() - lastContact >= 6000UL)) error = motorStatus.load();
+    else if (adjust && (!motorBusy || stopRequested || millis() - lastContact >= 6000UL || !secondsLeft())) error = motorStatus.load();
     else {
         lastContact = millis();
+        // An unchanged heartbeat keeps the link alive without extending the test.
+        // The tachometer start-up grace period always uses the first start time.
+        if (start || target != motorPercent.load()) changedAt = lastContact;
         if (start) {
             motorStart = lastContact;
             stopRequested = false;
