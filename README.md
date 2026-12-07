@@ -8,6 +8,22 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Sondes, adresses I²C et décodage des mesures](doc/capteurs.md)
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 
+## Version 0.4.0
+
+L’accueil affiche les températures, l’humidité, le régime et les mesures électriques. Les SHT sont interrogés en arrière-plan. Les thermistances restent en valeurs brutes tant que leur étalonnage manque. Le mode manuel permet un essai moteur limité dans le temps. Il n’assure aucune régulation automatique.
+
+**Réseau local de confiance uniquement.** Les commandes et l’installation manuelle sont accessibles sans mot de passe en HTTP. Tout client ayant accès à la carte peut agir sur le moteur, la redémarrer ou remplacer le firmware. Ne pas exposer ce service à Internet.
+
+| Chemin | Utilisation |
+|---|---|
+| `/` | Tableau de bord et essai moteur |
+| `/api/mesures` et `/mesures` | Mesures JSON et état du bus I²C |
+| `/update` | Envoi d’un fichier local ou téléchargement depuis GitHub |
+| `/firmware` et `/partitions` | Récupération et état de la mémoire |
+| `/reboot` | Page de redémarrage en GET, redémarrage effectif en POST |
+
+Le démarrage se valide automatiquement une fois les routes enregistrées et l’alimentation jugée suffisante. Il n’y a plus de confirmation à saisir ni de basculement programmé après 120 secondes. Une panne réseau peut laisser une carte inaccessible. Voir les [précautions et le format de distribution](doc/mise-a-jour.md).
+
 ## Version 0.3.0
 
 Cette version de diagnostic maintient la ventilation à l’arrêt. Elle affiche les mesures filaires sur `/mesures`, la mémoire sur `/partitions` et les commandes de mise à jour et de récupération sur `/firmware`. Les valeurs ADC sont brutes. Les sondes I²C peuvent répondre de façon intermittente. Une mesure manquante vaut `null`.
@@ -18,7 +34,7 @@ Le logiciel attend une confirmation manuelle du premier démarrage si un essai e
 
 1. Installer Arduino CLI et le cœur Arduino ESP32 2.0.17. Le script PowerShell attend l’exécutable dans `.venti-build/cli/arduino-cli.exe` et les plateformes dans `.venti-build/data`.
 2. Créer `VentiDiagnostic/Reseau.local.txt` avec deux lignes, le SSID puis la clé Wi-Fi. La connexion utilise DHCP.
-3. Exécuter `./VentiDiagnostic/Compiler.ps1 -Carte ESP32` dans PowerShell. Le script génère la clé OTA dans `VentiDiagnostic/AccesWifi.local.txt` si elle manque. Pour le banc USB, utiliser `-Carte ESP32-S3`.
+3. Exécuter `./VentiDiagnostic/Compiler.ps1 -Carte ESP32` dans PowerShell. La 0.4.0 génère le fichier privé `VentiDiagnostic/Distribution.local.h` au premier lancement. Le conserver pour les futures mises à jour. La 0.3.0 utilisait une clé OTA distincte.
 4. L’application ESP32 seule se trouve dans `.venti-build/ESP32-DHCP/VentiDiagnostic.esp32.bin`. Conserver le chargeur, la table de partitions et les données d’origine.
 
 Les fichiers compilés contiennent les identifiants configurés localement. Garder ces fichiers hors du dépôt public. Les images d’origine du constructeur ne sont pas distribuées ici. Le vérificateur hors ligne compare l’application d’origine fournie localement avec la référence attendue.

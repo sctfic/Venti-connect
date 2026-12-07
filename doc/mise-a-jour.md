@@ -1,0 +1,36 @@
+# Mise à jour et essais de la version 0.4.0
+
+[Projet](../README.md) · [Schéma matériel](README.md)
+
+## Passer de la 0.3.0 à la 0.4.0
+
+La première installation de la 0.4.0 passe par la page `/firmware` de la version précédente, avec sa clé locale et un fichier d’application ESP32 `.bin` compilé pour cette installation. Le bouton GitHub apparaît seulement après le passage en 0.4.0. La mise à jour réécrit l’emplacement inactif, qui peut encore contenir l’application du constructeur. Conserver une solution de récupération et vérifier la stabilité de l’alimentation avant de continuer.
+
+La 0.4.0 ne demande plus de confirmation de démarrage. Le chargeur peut néanmoins rejeter une application qui plante avant sa validation. La page `/firmware` conserve le retour à une application précédente et la restauration de l’image constructeur connue. La présence d’un fichier sur le PC ne suffit pas si le réseau devient inaccessible.
+
+## Deux méthodes depuis /update
+
+- **Fichier local** — choisir le fichier d’application ESP32, autoriser le remplacement de l’application précédente et lancer l’envoi. Le fichier brut contient les accès Wi-Fi et la clé de distribution. Le conserver dans un emplacement privé.
+- **GitHub** — le bouton lance une recherche à la demande. Le navigateur télécharge le paquet de la carte depuis le dossier `distribution` de la branche `main`. À version identique ou plus ancienne, il s’arrête sans écriture. Pour une version supérieure, la carte vérifie le paquet complet avant de demander l’accord de remplacement dans le navigateur. Après accord elle reçoit à nouveau les blocs, les contrôle et écrit l’application inactive. Le programme redémarre si la sélection de la nouvelle image réussit. Le navigateur doit rester ouvert et connecté à Internet et au réseau local. Aucun identifiant GitHub n’est requis.
+
+Le paquet `.vcu` est destiné au bouton GitHub. Il ne se charge jamais directement dans le formulaire manuel. Seules les cartes compilées avec la même clé de distribution peuvent l’utiliser. Pour une autre installation, configurer son propre dépôt dans `Interface.h`, compiler une première image avec ses propres réglages puis publier ses paquets sous sa propre clé.
+
+## Préparer la distribution
+
+Le script `VentiDiagnostic/Distribuer.py` utilise Python et le module `cryptography`. Depuis la racine du projet, après compilation locale de la 0.4.0, exécuter la commande suivante.
+
+```powershell
+python VentiDiagnostic/Distribuer.py esp32 0.4.0 .venti-build/ESP32-DHCP/VentiDiagnostic.esp32.bin
+```
+
+Publier le seul paquet chiffré `distribution/esp32.vcu` avec les sources. Ne jamais publier `Distribution.local.h`, les fichiers de réseau, la sauvegarde du constructeur ou une image brute personnalisée. Une perte de la clé imposera une nouvelle installation manuelle. La protection des paquets ne protège pas les routes HTTP locales non authentifiées.
+
+Le format VNT1 commence par 20 octets. Les quatre premiers codent la chaîne ASCII `VNT1`. Viennent ensuite la cible sur un octet, la version sur trois octets, la longueur de l’image sur quatre octets en ordre réseau, puis huit octets aléatoires. Chaque bloc de 4 096 octets au maximum utilise AES-256-GCM avec cet en-tête comme données associées et une étiquette de 16 octets. Le nonce de 12 octets combine le préfixe aléatoire et l’indice du bloc sur quatre octets en ordre réseau. Le fichier final doit avoir exactement la taille annoncée, étiquettes comprises.
+
+## Essais locaux
+
+Le curseur indique un rapport cyclique PWM. Il est limité ici à 15–50 % pour les premiers essais. L’utilisateur doit lancer explicitement l’essai. Le moteur démarre toujours au repos après un redémarrage. Une commande active expire après 60 secondes ou après 6 secondes sans renouvellement de la page. La perte du signal de vitesse, une entrée 25 inactive ou une tension hors plage entraînent une demande d’arrêt. L’essai bloque le redémarrage et les écritures OTA. Les limites de temps et la plage du curseur sont des choix du prototype, sans qualification sur le moteur réel.
+
+Les lectures I²C sont séparées du serveur web et espacées d’environ 15 secondes. Après deux échecs simultanés des deux SHT, le programme réinitialise le bus et alterne entre 100 et 50 kHz. Le champ `i2c` de `/api/mesures` expose la fréquence, l’âge en millisecondes et le résultat du dernier essai par adresse. Une valeur `null` indique une lecture indisponible. Les erreurs possibles comprennent `nack`, `timeout`, `lecture_incomplete`, `crc` et `erreur_bus`. Pour la sonde intérieure, le résultat correspond à la dernière commande tentée.
+
+Les vérifications de cette version portent sur la compilation ESP32, le contrôle de l’image, la simulation des requêtes du bouton dans le navigateur et le déchiffrement sur PC. Les essais de cette version sur la carte réelle, les niveaux électriques en charge et la mise à jour depuis GitHub sur le matériel restent à réaliser.

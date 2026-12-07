@@ -11,7 +11,7 @@
 #include "Centrale.h"
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.3.0"
+#define VENTI_VERSION "0.4.0"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -24,25 +24,23 @@ constexpr char networkName[] = "VentiDiagnostic";
 constexpr esp_chip_id_t targetChip = ESP_CHIP_ID_ESP32;
 #endif
 
-static_assert(sizeof(VENTI_ACCESS_KEY) == 33, "La clé de mise à jour doit avoir 32 caractères.");
+
 
 static esp_timer_handle_t restartTimer;
 static std::atomic<bool> restartScheduled{false};
-static std::atomic<bool> trialArmed{false};
-static unsigned long trialStart;
-static const esp_partition_t *trialBackup;
+static bool otaRoutesReady;
 static int64_t receiveDeadline;
 #if CONFIG_IDF_TARGET_ESP32
 static unsigned long sensorPowerOn;
 #endif
 static int64_t verifiedUntil;
-// Defer Arduino's automatic acceptance until the PC confirms a working server.
+// Auto-accept after the local OTA routes have been registered. No user action or countdown.
 extern "C" bool verifyRollbackLater(void) { return true; }
 static bool sensorsReady;
 static uint8_t uploadBuffer[4096];
 
 #if CONFIG_IDF_TARGET_ESP32
-static bool tachometerReady;
+static std::atomic<bool> tachometerReady{false};
 static unsigned long tachometerStarted;
 static std::atomic<int> fanRpm{-1};
 
@@ -94,32 +92,21 @@ static unsigned readingAdc(uint8_t pin) {
 }
 #endif
 
-static const char homePage[] = R"HTML(<!doctype html>
-<html lang="fr"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VentiDiagnostic</title>
-<h1>Hello World</h1>
-<p>Boisurel Venti’Connect · diagnostic )HTML" VENTI_VERSION R"HTML(</p>
-<p><a href="/mesures">Consulter les températures et l’humidité</a></p>
-<p><a href="/partitions">Afficher la disposition de la mémoire</a></p>
-<p><a href="/firmware">Mise à jour du firmware</a></p>
-</html>)HTML";
+#include "Interface.h"
 
 static const char updatePage[] = R"HTML(<!doctype html>
 <html lang="fr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mise à jour VentiDiagnostic</title>
 <h1>Mise à jour du firmware</h1>
-<p><a href="/">Diagnostic</a></p>
+<p><a href="/">Accueil</a> · <a href="/update">Envoi rapide</a></p>
 <p>Choisis une image d’application pour cette carte. La mise à jour réécrit l’emplacement de l’application précédente.</p>
-<p><label>Clé de mise à jour <input id="update-key" type="password" autocomplete="off"></label></p>
 <p id="trial">Vérification de l’état du démarrage…</p>
 <form id="firmware-form">
   <input id="image" type="file" accept=".bin" required aria-label="Image du firmware">
-  <p><label><input id="replace" type="checkbox" autocomplete="off"> Autoriser la perte de la copie de référence en mémoire pour cette mise à jour</label></p>
+  <p><label><input id="replace" type="checkbox" autocomplete="off" required> J’autorise le remplacement de l’ancienne application.</label></p>
   <button>Installer</button>
 </form>
-<p><button id="accept">Confirmer le démarrage de cette version</button></p>
 <p><button id="rollback">Démarrer sur l’application précédente</button></p>
 <h2>Restaurer la version de référence</h2>
 <p>)HTML" REFERENCE_INFO R"HTML(</p>
@@ -134,21 +121,17 @@ static const char updatePage[] = R"HTML(<!doctype html>
   const buttons = Array.from(document.querySelectorAll('button'));
   fetch('/partitions', {cache:'no-store'}).then(r => r.text()).then(t => {
     document.querySelector('#trial').textContent = t.includes('essai=oui') ?
-      (t.includes('retour_arme=oui') ? 'Essai en cours. Confirme dans les 120 secondes suivant le démarrage, sinon retour automatique.' :
-        'Essai en cours sans retour automatique détecté. Vérifie la copie de référence.') :
-      'Aucun essai en attente. Le retour automatique n’est pas garanti.';
+      'Validation automatique en attente. Vérifie l’alimentation.' : 'Aucune confirmation manuelle requise.';
   }).catch(() => { document.querySelector('#trial').textContent = 'État du démarrage inconnu.'; });
   async function action(path, body) {
-    const key = document.querySelector('#update-key').value.trim();
-    if (!key) { status.textContent = 'Saisis la clé de mise à jour.'; return; }
     buttons.forEach(button => button.disabled = true);
     status.textContent = 'Opération en cours…';
     let rebooting = false;
     try {
-      const headers = {'Content-Type': 'application/octet-stream', 'X-Venti-Key': key};
+      const headers = {'Content-Type': 'application/octet-stream'};
       if (path === '/firmware' && document.querySelector('#replace').checked) {
         document.querySelector('#replace').checked = false;
-        if (!confirm('Même un transfert interrompu peut détruire la copie de référence. Continuer ?')) {
+        if (!confirm('Même un transfert interrompu peut détruire l’ancienne application. Continuer ?')) {
           status.textContent = 'Mise à jour annulée.'; return;
         }
         headers['X-Venti-Replace'] = 'oui';
@@ -168,8 +151,7 @@ static const char updatePage[] = R"HTML(<!doctype html>
         body
       });
       status.textContent = await result.text();
-      if (result.ok && path === '/confirmer') document.querySelector('#trial').textContent = 'Démarrage validé.';
-      rebooting = result.ok && path !== '/confirmer';
+      rebooting = result.ok;
     } catch (error) {
       status.textContent = 'Connexion interrompue. Vérifie la version après reconnexion au Wi-Fi.';
     } finally {
@@ -181,7 +163,6 @@ static const char updatePage[] = R"HTML(<!doctype html>
     const file = document.querySelector('#image').files[0];
     if (file && confirm('Réécrire l’emplacement de l’application précédente ?')) action('/firmware', file);
   };
-  document.querySelector('#accept').onclick = () => action('/confirmer');
   document.querySelector('#stock').onclick = () => {
     if (confirm('Démarrer sur la copie de référence si elle est intacte ?')) action('/boisurel');
   };
@@ -222,19 +203,17 @@ static bool localAction(httpd_req_t *request) {
     if (!address) return false;
     const String host = address.toString();
     const String origin = String("http://") + host;
-    return headerEquals(request, "Host", host.c_str()) && headerEquals(request, "Origin", origin.c_str()) &&
-           headerEquals(request, "X-Venti-Key", VENTI_ACCESS_KEY);
-}
-
-static bool nativeTrial() {
-    esp_ota_img_states_t state;
-    const auto *running = esp_ota_get_running_partition();
-    return running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
-           state == ESP_OTA_IMG_PENDING_VERIFY;
+    // Browsers must stay same-origin. Direct API clients may omit Origin.
+    return (headerEquals(request, "Host", host.c_str()) || headerEquals(request, "Host", (host + ":80").c_str())) &&
+           !headerEquals(request, "Sec-Fetch-Site", "cross-site") &&
+           (!httpd_req_get_hdr_value_len(request, "Origin") || headerEquals(request, "Origin", origin.c_str()));
 }
 
 static bool pendingVerification() {
-    return trialArmed || nativeTrial();
+    const auto *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state;
+    return running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+           (state == ESP_OTA_IMG_PENDING_VERIFY || state == ESP_OTA_IMG_NEW);
 }
 
 static bool selectedIsRunning() {
@@ -242,36 +221,22 @@ static bool selectedIsRunning() {
     return running && esp_ota_get_boot_partition() == running;
 }
 
-static void armTrial() {
+static void acceptBootWhenReady() {
+    static bool complete;
+    static unsigned long previousAttempt;
+    if (!otaRoutesReady || complete || restartScheduled) return;
+    if (previousAttempt && millis() - previousAttempt < 5000UL) return;
+    previousAttempt = millis();
+    OtaLock lock;
+    if (!lock || !selectedIsRunning()) return;
     const auto *running = esp_ota_get_running_partition();
     esp_ota_img_states_t state;
-    if (!selectedIsRunning() || !isOtaApp(running) ||
-        esp_ota_get_state_partition(running, &state) != ESP_OK) return;
-    if (state == ESP_OTA_IMG_PENDING_VERIFY && esp_ota_check_rollback_is_possible()) {
-        trialArmed = true;
-        return;
+    if (!running || esp_ota_get_state_partition(running, &state) != ESP_OK) return;
+    if (state == ESP_OTA_IMG_NEW || state == ESP_OTA_IMG_PENDING_VERIFY) {
+        if (!powerForWrite() || esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return;
+        if (esp_ota_get_state_partition(running, &state) != ESP_OK || state != ESP_OTA_IMG_VALID) return;
     }
-    // Older bootloaders can leave the newly selected application as NEW or UNDEFINED.
-    // Never choose a guessed slot. Only the exact reference may be reselected here.
-    if (state == ESP_OTA_IMG_NEW || state == ESP_OTA_IMG_UNDEFINED || state == ESP_OTA_IMG_PENDING_VERIFY) {
-        if (findReference(&trialBackup) == ESP_OK && trialBackup) trialArmed = true;
-    }
-}
-
-static void recoverUnconfirmedTrial() {
-    static unsigned long lastAttempt;
-    const unsigned long now = millis();
-    if (!trialArmed || now - trialStart < 120000UL || now - lastAttempt < 2000UL) return;
-    lastAttempt = now;
-    OtaLock lock;
-    if (!lock || !trialArmed || restartScheduled || !selectedIsRunning()) return;
-    if (trialBackup) {
-        bool exact = false;
-        if (checkReference(trialBackup, exact) == ESP_OK && exact && powerForWrite() &&
-            esp_ota_set_boot_partition(trialBackup) == ESP_OK) ESP.restart();
-    } else if (nativeTrial() && esp_ota_check_rollback_is_possible() && powerForWrite()) {
-        ESP.restart();
-    }
+    complete = true;
 }
 
 static esp_err_t lowSupply(httpd_req_t *request) {
@@ -288,24 +253,24 @@ static esp_err_t queueRestart(httpd_req_t *request) {
     return result;
 }
 
-static esp_err_t confirmBoot(httpd_req_t *request) {
-    if (!localAction(request)) return sendText(request, "403 Forbidden", "Action réservée à l’interface Wi-Fi locale.");
+#include "Moteur.h"
+
+static esp_err_t rebootDevice(httpd_req_t *request) {
+    if (!localAction(request)) return sendText(request, "403 Forbidden", "Origine refusée.");
     OtaLock lock;
-    if (!lock || !selectedIsRunning()) return sendText(request, "409 Conflict", "Sélection de démarrage indisponible.");
-    if (restartScheduled) return sendText(request, "409 Conflict", "Redémarrage en cours.");
-    if (!pendingVerification()) return sendText(request, "409 Conflict", "Aucune confirmation en attente.");
+    if (!lock || restartScheduled || motorBusy || pendingVerification() || !selectedIsRunning())
+        return sendText(request, "409 Conflict", "Redémarrage indisponible. Arrête le test moteur et vérifie l’état OTA.");
     if (!powerForWrite()) return lowSupply(request);
-    if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
-        return sendText(request, "500 Internal Server Error", "Impossible de confirmer le démarrage.");
+    restartScheduled = true;
+    if (esp_timer_start_once(restartTimer, 1500000) != ESP_OK) {
+        restartScheduled = false;
+        return sendText(request, "500 Internal Server Error", "Redémarrage impossible.");
     }
-    esp_ota_img_states_t state;
-    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK || state != ESP_OTA_IMG_VALID)
-        return sendText(request, "500 Internal Server Error", "Validation non vérifiée.");
-    trialArmed = false;
-    return sendText(request, "200 OK", "Démarrage confirmé.");
+    return sendText(request, "202 Accepted", "Redémarrage demandé. Rouvre l’accueil dans quelques secondes.");
 }
 
 static esp_err_t restorePrevious(httpd_req_t *request) {
+    if (motorBusy) return sendText(request, "409 Conflict", "Arrête le test moteur avant de changer de version.");
     if (!localAction(request)) return sendText(request, "403 Forbidden", "Action réservée à l’interface Wi-Fi locale.");
     OtaLock lock;
     if (!lock || !selectedIsRunning()) return sendText(request, "409 Conflict", "Sélection de démarrage indisponible.");
@@ -345,11 +310,11 @@ static bool receiveFirmwareBytes(httpd_req_t *request, uint8_t *buffer, size_t c
 }
 
 static esp_err_t verifyReferenceFile(httpd_req_t *request) {
-    if (!localAction(request)) return sendText(request, "403 Forbidden", "Clé requise.");
+    if (!localAction(request)) return sendText(request, "403 Forbidden", "Origine refusée.");
     receiveDeadline = esp_timer_get_time() + 120000000LL;
     verifiedUntil = 0;
     if (restartScheduled || pendingVerification())
-        return sendText(request, "409 Conflict", "Confirme d’abord le démarrage, ou utilise la copie en mémoire.");
+        return sendText(request, "409 Conflict", "Validation automatique en attente. Vérifie l’alimentation.");
     if (!headerEquals(request, "Content-Type", "application/octet-stream") || request->content_len != referenceSize)
         return sendText(request, "400 Bad Request", "Format ou taille incompatible avec la référence.");
     ReferenceDigest sha;
@@ -364,6 +329,7 @@ static esp_err_t verifyReferenceFile(httpd_req_t *request) {
 }
 
 static esp_err_t uploadFirmware(httpd_req_t *request) {
+    if (motorBusy) return sendText(request, "409 Conflict", "Arrête le test moteur avant une mise à jour.");
     if (!localAction(request)) return sendText(request, "403 Forbidden", "Action réservée à l’interface Wi-Fi locale.");
     OtaLock lock;
     if (!lock) return sendText(request, "409 Conflict", "Retour en cours.");
@@ -371,7 +337,7 @@ static esp_err_t uploadFirmware(httpd_req_t *request) {
     const bool restore = strcmp(request->uri, "/boisurel") == 0;
     const bool selectOnly = restore && request->content_len == 0;
     if (restartScheduled || (!selectOnly && pendingVerification())) {
-        return sendText(request, "409 Conflict", "Confirme le démarrage de cette version avant une autre mise à jour.");
+        return sendText(request, "409 Conflict", "Redémarrage ou validation automatique en cours.");
     }
     if (!headerEquals(request, "Content-Type", "application/octet-stream")) {
         return sendText(request, "415 Unsupported Media Type", "Une image d’application binaire est attendue.");
@@ -405,8 +371,8 @@ static esp_err_t uploadFirmware(httpd_req_t *request) {
     }
     if (!isOtaApp(destination) || destination->address == running->address)
         return sendText(request, "409 Conflict", "Aucun emplacement OTA distinct disponible.");
-    if (copy && copy->address == destination->address && !headerEquals(request, "X-Venti-Replace", "oui"))
-        return sendText(request, "409 Conflict", "Cette mise à jour effacerait la copie de référence. Remplacement explicite requis.");
+    if (!restore && !headerEquals(request, "X-Venti-Replace", "oui"))
+        return sendText(request, "409 Conflict", "Autorise explicitement le remplacement de l’ancienne application.");
     constexpr size_t headerLength = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) +
                                     sizeof(esp_app_desc_t);
     const size_t total = request->content_len;
@@ -459,6 +425,8 @@ static esp_err_t uploadFirmware(httpd_req_t *request) {
     return queueRestart(request);
 }
 
+#include "Distribution.h"
+
 static uint8_t crc8(const uint8_t *bytes) {
     uint8_t crc = 0xff;
     for (size_t byte = 0; byte < 2; ++byte) {
@@ -470,19 +438,26 @@ static uint8_t crc8(const uint8_t *bytes) {
     return crc;
 }
 
+static const char *sensorResult = "attente";
 static bool readSensor(uint8_t address, const uint8_t *command, size_t count, uint8_t *reply) {
     Wire.beginTransmission(address);
     Wire.write(command, count);
-    if (Wire.endTransmission() != 0) return false;
+    const uint8_t result = Wire.endTransmission();
+    if (result != 0) {
+        sensorResult = result == 2 ? "nack" : result == 5 ? "timeout" : "erreur_bus";
+        return false;
+    }
     delay(20);
-    if (Wire.requestFrom(address, uint8_t{6}) != 6) return false;
+    if (Wire.requestFrom(address, uint8_t{6}) != 6) { sensorResult = "lecture_incomplete"; return false; }
     for (size_t index = 0; index < 6; ++index) reply[index] = Wire.read();
-    return crc8(reply) == reply[2] && crc8(reply + 3) == reply[5];
+    if (crc8(reply) != reply[2] || crc8(reply + 3) != reply[5]) { sensorResult = "crc"; return false; }
+    sensorResult = "ok";
+    return true;
 }
 
 static void formatSensor(char *text, size_t capacity, uint8_t address, bool detectSht4) {
     strcpy(text, "null");
-    if (!sensorsReady) return;
+    if (!sensorsReady) { sensorResult = "initialisation"; return; }
     constexpr uint8_t measureSht4[] = {0xfd};
     constexpr uint8_t measureSht3[] = {0x24, 0x00};
     // On the unknown indoor variant, 0x24 alone is a heater command on SHT4x.
@@ -500,29 +475,82 @@ static void formatSensor(char *text, size_t capacity, uint8_t address, bool dete
              temperature, constrain(humidity, 0.0f, 100.0f), sht4 ? "SHT4x" : "SHT3x");
 }
 
-static esp_err_t measures(httpd_req_t *request) {
-    char inside[96], intake[96], json[640];
 #if CONFIG_IDF_TARGET_ESP32
-    // Defer sensor initialization so the network never waits for I2C at boot.
-    if (!sensorsReady && millis() - sensorPowerOn >= 3000UL) {
-        sensorsReady = Wire.begin(21, 22, 100000);
-        if (sensorsReady) Wire.setTimeOut(40);
+// The sensor task owns Wire. A stalled I2C peripheral must never block OTA.
+static portMUX_TYPE sampleLock = portMUX_INITIALIZER_UNLOCKED;
+static char lastInside[96] = "null", lastIntake[96] = "null";
+static const char *last44 = "attente", *last45 = "attente";
+static uint32_t lastFrequency;
+static unsigned long lastSampleTime;
+static bool sensorTaskStarted;
+
+static void sensorWorker(void *) {
+    while (millis() - sensorPowerOn < 3000UL) delay(100);
+    unsigned failed = 0;
+    uint32_t busFrequency = 100000;
+    for (;;) {
+        if (!sensorsReady) {
+            sensorsReady = Wire.begin(21, 22, busFrequency);
+            if (sensorsReady) Wire.setTimeOut(40);
+        }
+        char inside[96], intake[96];
+        formatSensor(inside, sizeof(inside), 0x44, true);
+        const char *result44 = sensorResult;
+        formatSensor(intake, sizeof(intake), 0x45, false);
+        const unsigned long measured = millis();
+        portENTER_CRITICAL(&sampleLock);
+        strcpy(lastInside, inside);
+        strcpy(lastIntake, intake);
+        lastSampleTime = measured;
+        last44 = result44;
+        last45 = sensorResult;
+        lastFrequency = busFrequency;
+        portEXIT_CRITICAL(&sampleLock);
+        if (inside[0] == 'n' && intake[0] == 'n') {
+            if (++failed >= 2) {
+                if (sensorsReady) Wire.end();
+                sensorsReady = false;
+                busFrequency = busFrequency == 100000 ? 50000 : 100000;
+                failed = 0;
+            }
+        } else failed = 0;
+        delay(15000);
     }
+}
 #endif
-    formatSensor(inside, sizeof(inside), 0x44, true);
-    formatSensor(intake, sizeof(intake), 0x45, false);
+
+static esp_err_t measures(httpd_req_t *request) {
+    char inside[96] = "null", intake[96] = "null", json[768];
 #if CONFIG_IDF_TARGET_ESP32
+    portENTER_CRITICAL(&sampleLock);
+    const unsigned long measured = lastSampleTime;
+    const char *result44 = last44, *result45 = last45;
+    const uint32_t frequency = lastFrequency;
+    strcpy(inside, lastInside);
+    strcpy(intake, lastIntake);
+    portEXIT_CRITICAL(&sampleLock);
+    const unsigned long age = millis() - measured;
+    if (!measured || age > 45000UL) {
+        strcpy(inside, "null");
+        strcpy(intake, "null");
+    }
+    const bool waiting = sensorTaskStarted && !measured && millis() - sensorPowerOn < 15000UL;
     char speed[16] = "null";
     const int rpm = fanRpm.load();
     if (rpm >= 0) snprintf(speed, sizeof(speed), "%d", rpm);
     snprintf(json, sizeof(json),
-             "{\"interieur\":%s,\"air_entrant\":%s,\"adc_brut_12_bits\":{\"thermistance_panneau\":%u,"
+             "{\"interieur\":%s,\"air_entrant\":%s,\"exterieur\":null,\"lecture_en_cours\":%s,"
+             "\"adc_brut_12_bits\":{\"thermistance_panneau\":%u,"
              "\"thermistance_exterieure\":%u,\"alimentation_principale\":%u,\"ligne_12V\":%u},"
-             "\"ventilateur_tr_min\":%s,\"etat_gpio25\":%d,\"repos_moteur_configure\":%s,\"sous_tension_detectee\":%s}",
-             inside, intake, readingAdc(32), readingAdc(35), readingAdc(33), readingAdc(34), speed, digitalRead(25),
-             motorIdleConfigured ? "true" : "false", powerSampleOK() ? "false" : "true");
+             "\"ventilateur_tr_min\":%s,\"etat_gpio25\":%d,\"repos_moteur_configure\":%s,\"sous_tension_detectee\":%s,"
+             "\"essai_moteur\":%s,\"consigne_pct\":%u,\"etat_moteur\":\"%s\","
+             "\"i2c\":{\"hz\":%u,\"0x44\":\"%s\",\"0x45\":\"%s\",\"age_ms\":%lu}}",
+             inside, intake, waiting ? "true" : "false", readingAdc(32), readingAdc(35), readingAdc(33), readingAdc(34), speed, digitalRead(25),
+             motorIdleConfigured && !motorBusy ? "true" : "false", powerSampleOK() ? "false" : "true",
+             motorBusy ? "true" : "false", motorPercent.load(), motorStatus.load(),
+             unsigned(frequency), result44, result45, age);
 #else
-    snprintf(json, sizeof(json), "{\"interieur\":%s,\"air_entrant\":%s,\"adc_brut_12_bits\":null,"
+    snprintf(json, sizeof(json), "{\"interieur\":%s,\"air_entrant\":%s,\"exterieur\":null,\"adc_brut_12_bits\":null,"
              "\"ventilateur_tr_min\":null,\"etat_gpio25\":null}", inside, intake);
 #endif
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
@@ -554,16 +582,14 @@ static esp_err_t partitions(httpd_req_t *request) {
     const esp_partition_t *copy = nullptr;
     const bool readable = findReference(&copy) == ESP_OK;
     char report[192];
-    snprintf(report, sizeof(report), "reference=%s\nessai=%s\nretour_sdk=%s\ntaille_reference=%u\nretour_arme=%s\nmode_retour=%s\n",
+    snprintf(report, sizeof(report), "reference=%s\nessai=%s\nretour_sdk=%s\ntaille_reference=%u\nretour_arme=non\nmode_retour=aucun\nvalidation=automatique\n",
              !readable ? "erreur" : copy ? copy->label : "absente", pendingVerification() ? "oui" : "non",
-             esp_ota_check_rollback_is_possible() ? "oui" : "non", unsigned(referenceSize),
-             trialArmed ? "oui" : "non", !trialArmed ? "aucun" : trialBackup ? "reference" : "chargeur");
+             esp_ota_check_rollback_is_possible() ? "oui" : "non", unsigned(referenceSize));
     if (httpd_resp_sendstr_chunk(request, report) != ESP_OK) return ESP_FAIL;
     return httpd_resp_send_chunk(request, nullptr, 0);
 }
 
 void setup() {
-    trialStart = millis();
 #if CONFIG_IDF_TARGET_ESP32S3
     Serial.begin(115200);
 #else
@@ -574,8 +600,8 @@ void setup() {
     analogReadResolution(12);
     analogSetAttenuation(ADC_11db);
     tachometerReady = startTachometer();
+    prepareMotorTest();
 #endif
-    armTrial();
 
     WiFi.persistent(false);
 #if VENTI_DHCP
@@ -593,7 +619,7 @@ void setup() {
 
     httpd_handle_t server = nullptr;
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 12;
+    config.max_uri_handlers = 18;
     config.stack_size = 8192;
     config.recv_wait_timeout = 5;
     config.send_wait_timeout = 5;
@@ -602,12 +628,19 @@ void setup() {
     const httpd_uri_t routes[] = {
         {"/", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, homePage); }, nullptr},
         {"/mesures", HTTP_GET, measures, nullptr},
+        {"/api/mesures", HTTP_GET, measures, nullptr},
+        {"/reboot", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, rebootPage); }, nullptr},
+        {"/reboot", HTTP_POST, rebootDevice, nullptr},
+        {"/moteur", HTTP_POST, manualMotor, nullptr},
         {"/partitions", HTTP_GET, partitions, nullptr},
+        {"/update", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, installPage); }, nullptr},
+        {"/update", HTTP_POST, uploadFirmware, nullptr},
+        {"/update/check", HTTP_POST, githubUpdate, nullptr},
+        {"/update/github", HTTP_POST, githubUpdate, nullptr},
         {"/firmware", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, updatePage); }, nullptr},
         {"/firmware", HTTP_POST, uploadFirmware, nullptr},
         {"/verification", HTTP_POST, verifyReferenceFile, nullptr},
         {"/boisurel", HTTP_POST, uploadFirmware, nullptr},
-        {"/confirmer", HTTP_POST, confirmBoot, nullptr},
         {"/revenir", HTTP_POST, restorePrevious, nullptr},
     };
     for (const auto &route : routes) {
@@ -616,6 +649,11 @@ void setup() {
             return;
         }
     }
+    otaRoutesReady = true;
+    acceptBootWhenReady();
+#if CONFIG_IDF_TARGET_ESP32
+    sensorTaskStarted = xTaskCreate(sensorWorker, "venti-i2c", 4096, nullptr, 1, nullptr) == pdPASS;
+#endif
 #if CONFIG_IDF_TARGET_ESP32S3
     Serial.println("VentiDiagnostic prêt. Commande USB i pour afficher l’adresse IPv4.");
 #endif
@@ -625,8 +663,7 @@ void setup() {
 // USB-only bench commands exercise the same HTTP handlers as the browser.
 static void benchRequest(char command, size_t imageLength) {
     const bool upload = command == 'u';
-    const bool confirm = command == 'c';
-    const char *path = upload ? "/firmware" : confirm ? "/confirmer" : command == 'p' ? "/partitions" : "/";
+    const char *path = upload ? "/firmware" : command == 'p' ? "/partitions" : "/";
     const auto *image = upload ? esp_ota_get_running_partition() : nullptr;
     if (upload && (!image || imageLength == 0 || imageLength > image->size)) {
         Serial.println("BENCH: image indisponible");
@@ -642,10 +679,10 @@ static void benchRequest(char command, size_t imageLength) {
     }
     const String host = address.toString();
     client.printf("%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\n",
-                  upload || confirm ? "POST" : "GET", path, host.c_str());
-    if (upload || confirm) {
-        client.printf("Origin: http://%s\r\nX-Venti-Key: %s\r\nContent-Type: application/octet-stream\r\n"
-                      "Content-Length: %u\r\n", host.c_str(), VENTI_ACCESS_KEY, unsigned(imageLength));
+                  upload ? "POST" : "GET", path, host.c_str());
+    if (upload) {
+        client.printf("Origin: http://%s\r\nX-Venti-Replace: oui\r\nContent-Type: application/octet-stream\r\n"
+                      "Content-Length: %u\r\n", host.c_str(), unsigned(imageLength));
     }
     client.print("\r\n");
     for (size_t offset = 0; upload && offset < imageLength;) {
@@ -670,7 +707,7 @@ static void benchRequest(char command, size_t imageLength) {
 #endif
 
 void loop() {
-    recoverUnconfirmedTrial();
+    acceptBootWhenReady();
 #if VENTI_DHCP
     static unsigned long lastRetry = 0;
     if (WiFi.status() != WL_CONNECTED && millis() - lastRetry >= 20000UL) {
@@ -678,16 +715,13 @@ void loop() {
         if (WiFi.mode(WIFI_STA)) WiFi.begin(VENTI_WIFI_SSID, VENTI_WIFI_PASSWORD);
     }
 #endif
-#if CONFIG_IDF_TARGET_ESP32
-    sampleTachometer();
-#else
+#if CONFIG_IDF_TARGET_ESP32S3
     if (Serial.available()) {
         const char command = Serial.read();
         if (command == 'i') Serial.println(webAddress());
-        if (command == 'g' || command == 'p' || command == 'c') benchRequest(command, 0);
+        if (command == 'g' || command == 'p') benchRequest(command, 0);
         if (command == 'u') benchRequest(command, Serial.parseInt());
     }
 #endif
     delay(20);
 }
-

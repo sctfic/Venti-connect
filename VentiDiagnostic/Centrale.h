@@ -4,7 +4,7 @@
 #include <driver/gpio.h>
 #include <driver/ledc.h>
 
-// Only the stock idle levels are implemented. No command can start the fan.
+// Always start at the stock idle levels. Manual tests are handled in Moteur.h.
 static bool motorIdleConfigured;
 
 static bool setIdleOutput(gpio_num_t pin, uint32_t level) {

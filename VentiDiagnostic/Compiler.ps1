@@ -18,6 +18,15 @@ $env:ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS = 'https://espressif.github.io/arduin
 
 $accesWifi = Join-Path $PSScriptRoot 'AccesWifi.local.txt'
 $configuration = Join-Path $PSScriptRoot 'AccesWifi.local.h'
+$cleDistribution = Join-Path $PSScriptRoot 'Distribution.local.h'
+if (-not (Test-Path -LiteralPath $cleDistribution)) {
+    $octets = [byte[]]::new(32)
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try { $rng.GetBytes($octets) } finally { $rng.Dispose() }
+    $secret = -join ($octets | ForEach-Object { '\x' + $_.ToString('x2') })
+    Set-Content -LiteralPath $cleDistribution -Encoding ascii -Value ('#define VENTI_BUNDLE_KEY "' + $secret + '"')
+}
+if ($PointAcces) {
 if (-not (Test-Path -LiteralPath $accesWifi)) {
     $octets = [byte[]]::new(16)
     $generateur = [System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -33,15 +42,16 @@ $motDePasse = (Get-Content -LiteralPath $accesWifi -Raw).Trim()
 if ($motDePasse -cnotmatch '^[0-9a-f]{32}$') {
     throw 'Le fichier AccesWifi.local.txt doit contenir 32 chiffres hexadécimaux.'
 }
+}
 function ConvertTo-CString([string]$Valeur) {
     $octets = [Text.Encoding]::UTF8.GetBytes($Valeur)
     $encode = -join ($octets | ForEach-Object { '\x' + $_.ToString('x2') })
     return '"' + $encode + '"'
 }
 
-$directives = @('#pragma once', ('#define VENTI_ACCESS_KEY ' + (ConvertTo-CString $motDePasse)))
+$directives = @('#pragma once')
 if ($PointAcces) {
-    $directives += '#define VENTI_DHCP 0'
+    $directives += '#define VENTI_DHCP 0', ('#define VENTI_ACCESS_KEY ' + (ConvertTo-CString $motDePasse))
 } else {
     $reseau = Join-Path $PSScriptRoot 'Reseau.local.txt'
     if (-not (Test-Path -LiteralPath $reseau)) {
@@ -81,6 +91,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Échec de la compilation.' }
 
 $image = Join-Path $sortie $nomImage
 $bytes = [IO.File]::ReadAllBytes((Join-Path $sortie 'VentiDiagnostic.ino.bin'))
+# Keep the manual installer embedded even when LittleFS or GitHub is unavailable.
+$contenu = [Text.Encoding]::ASCII.GetString($bytes)
+foreach ($motif in @('/update', 'id="firmware-form"', 'id="image"', "fetch('/update'", '/update/github', '/api/mesures', '/reboot')) {
+    if (-not $contenu.Contains($motif)) { throw "Formulaire de mise à jour local absent de l’image." }
+}
+$code = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'VentiDiagnostic.ino')
+if ($code -notmatch '\{"/update",\s*HTTP_GET,' -or $code -notmatch '\{"/update",\s*HTTP_POST,\s*uploadFirmware,') {
+    throw 'La page /update et son traitement POST sont obligatoires.'
+}
 if ($Carte -eq 'ESP32') {
     if ($bytes[0] -ne 0xe9 -or $bytes[2] -ne 1 -or $bytes[3] -ne 0x30 -or [BitConverter]::ToUInt16($bytes, 12) -ne 0) {
         throw 'En-tête inattendu pour la centrale ESP32 QOUT 40 MHz 8 Mio.'
