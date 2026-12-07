@@ -1,6 +1,18 @@
-# Mise à jour et essais de la version 0.4.1
+# Mise à jour et récupération
 
 [Projet](../README.md) · [Schéma matériel](README.md)
+
+## Page unifiée depuis la 0.4.4
+
+| Action | Fichier et contrôle |
+|---|---|
+| Mettre à jour depuis GitHub | `distribution/esp32.vcu`. La carte vérifie le paquet et sa version avant de proposer l’installation. |
+| Installer un fichier | Un fichier d’application ESP32 `.bin` sur le PC. Si la taille correspond à la référence, la carte contrôle son empreinte pour choisir la procédure. |
+| Restaurer Boisurel depuis GitHub | `distribution/boisurel.esp32.bin` sur la branche `main`. Le téléchargement, la taille et l’empreinte sont contrôlés avant la confirmation de l’utilisateur. |
+
+Le fichier Boisurel attendu est l’application de référence 260311 de 1 608 832 octets. L’empreinte est `37750d386629e05edb9528a5afbac1ead57f741afaf2e4c5e99a1458c13aa6bf`. Le nom d’origine `firmware.esp32.bin` est également accepté par le sélecteur local. La restauration concerne l’application. Elle conserve les partitions de données existantes. Si le téléchargement échoue ou que le fichier est absent du dépôt, le sélecteur local reste utilisable.
+
+Les fichiers `.bin` sont exclus par défaut du suivi Git. La procédure GitHub de restauration exige que l’image constructeur exacte soit disponible à l’emplacement indiqué. Sa copie locale reste indépendante du paquet chiffré des mises à jour VentiDiagnostic.
 
 ## Passer de la 0.3.0 à la 0.4.1
 

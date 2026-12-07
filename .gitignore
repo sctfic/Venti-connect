@@ -12,3 +12,4 @@ __pycache__/
 /VentiDiagnostic/AccesWifi.local.h
 /VentiDiagnostic/AccesWifi.local.txt
 /VentiDiagnostic/Reseau.local.txt
+!/distribution/boisurel.esp32.bin

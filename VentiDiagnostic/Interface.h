@@ -32,7 +32,7 @@ static const char homePage[] = UI_START R"HTML(
 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18px;margin-bottom:0}dt{font-size:14px;color:#516562}dd{margin:3px 0;font-size:20px;font-weight:600}
 </style>
 <main><header><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#116552"/><path d="M7 17h16a4 4 0 10-4-4M11 22h12a4 4 0 11-4 4M9 12h4" fill="none" stroke="#e4f8ce" stroke-width="2.2" stroke-linecap="round"/></svg>Venti’Connect</div>
-<nav><a href="/update">Mise à jour</a><a href="/firmware">Récupération</a></nav></header>
+<nav><a href="/update">Mise à jour et récupération</a></nav></header>
 
 <div class="line"><h1>Ventilation de la maison</h1><div id="fresh" role="status">Lecture des mesures…</div></div>
 <section class="hero"><div class="motor"><p class="caps">Moteur de ventilation</p><h2 id="motion">En attente</h2><p id="rpm">— tr/min</p><p class="note">Mode diagnostic. La régulation automatique est suspendue.</p></div>
@@ -65,7 +65,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <label for="slider">Consigne PWM</label><input type="range" id="slider" min="15" max="50" value="20" step="1" disabled>
 <p class="note">Bouger le curseur démarre le moteur. Chaque nouvelle consigne relance le délai de 30 s. Garde cette page ouverte.</p>
 <div class="buttons"><strong id="remaining">Prêt</strong><button id="stop" type="button" disabled>Arrêter</button><p id="motorMsg" role="status">Vérification de la carte…</p></div></section>
-<section class="box details"><div class="line"><h2>Capteurs et alimentation</h2><small>Lectures brutes sur 4 095</small></div>
+<section class="box details"><div class="line"><h2>Capteurs et alimentation</h2><small>Valeurs brutes et converties</small></div>
 <dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Ligne 12 V</dt><dd id="aux">—</dd></div>
 <div><dt>Entrée GPIO 25</dt><dd id="input">—</dd></div><div><dt>Sous-tension détectée</dt><dd id="low">—</dd></div><div><dt>Commande moteur</dt><dd id="command">—</dd></div><div><dt>Consigne active</dt><dd id="duty">—</dd></div></dl></section>
 <footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">Mesures JSON</a><a href="/partitions">Mémoire</a><a href="/reboot">Redémarrer</a></nav></footer>
@@ -76,16 +76,27 @@ function sensor(id,v,note){
  el(id).textContent=fmt(v?.temperature_C);
  el(id+'Note').textContent=Number.isFinite(v?.humidite_pct)?fmt(v.humidite_pct)+' % d’humidité':note;
 }
+function rawAndConverted(id,raw,value,unit,fallback=''){
+ const converted=Number.isFinite(value)?fmt(value)+' '+unit:fallback;
+ el(id).textContent=[raw??'—',converted].filter(part=>part!=='').join(' · ');
+}
 function render(m,live){
  const raw=m.adc_brut_12_bits;
- for(const [id,name] of Object.entries({panel:'thermistance_panneau',outside:'thermistance_exterieure',supply:'alimentation_principale',aux:'ligne_12V'}))el(id).textContent=raw?.[name]??'—';
+ const conversion=m.analogique;
+ rawAndConverted('panel',raw?.thermistance_panneau,conversion?.panneau_C,'°C');
+ rawAndConverted('outside',raw?.thermistance_exterieure,conversion?.exterieur_C,'°C',
+                  raw?.thermistance_exterieure===0?'Sonde absente':'');
+ const sense=conversion?.gpio33_mV;
+ rawAndConverted('supply',raw?.alimentation_principale,conversion?.alimentation_V,'V',
+                 Number.isFinite(sense)?fmt(sense/1000)+' V sur l’entrée ADC · alimentation à étalonner':'');
+ el('aux').textContent=raw?.ligne_12V??'—';
  el('input').textContent=m.etat_gpio25??'—';el('low').textContent=m.sous_tension_detectee==null?'—':m.sous_tension_detectee?'Oui':'Non';
  el('command').textContent=m.etat_moteur??'—';el('duty').textContent=Number.isFinite(m.consigne_pct)?m.consigne_pct+' %':'—';
  const available=typeof m.essai_moteur==='boolean';
  el('slider').disabled=!live||!available||(!active&&(m.essai_moteur||m.ventilateur_tr_min!==0||m.sous_tension_detectee||m.etat_gpio25!==1||!m.repos_moteur_configure));
  el('remaining').textContent=m.essai_moteur?(m.reste_essai_s??'—')+' s restantes':active?'En cours…':el('slider').disabled?'Indisponible':'Prêt';
  el('testRpm').textContent=Number.isFinite(m.ventilateur_tr_min)?m.ventilateur_tr_min.toLocaleString('fr-FR')+' tr/min':'— tr/min';
- if(active&&!busy&&m.essai_moteur===false&&performance.now()-began>1300)disarm();
+ if(active&&!busy&&m.essai_moteur===false&&performance.now()-began>600)disarm();
  el('stop').disabled=!active&&!m.essai_moteur;
  if(!active&&!errorShown)el('motorMsg').textContent=live?(available?m.etat_moteur:'Banc de test sans moteur'):'Hors ligne';
  const n=m.ventilateur_tr_min, valid=Number.isFinite(n);
@@ -94,8 +105,7 @@ function render(m,live){
  el('blades').classList.toggle('spin',valid&&n>0);
  const missing=!live?'Connexion interrompue':m.lecture_en_cours?'Première lecture…':'Sonde indisponible';
  sensor('home',m.interieur,missing);sensor('air',m.air_entrant,missing);
- const adc=m.adc_brut_12_bits?.thermistance_exterieure;
- sensor('roof',m.exterieur,!live?missing:Number.isFinite(m.exterieur?.temperature_C)?'Sonde extérieure':adc>0?'Conversion à étalonner':'Sonde indisponible');
+ sensor('roof',m.exterieur,Number.isFinite(m.exterieur?.temperature_C)?'Sonde extérieure':missing);
  el('fresh').textContent=live?'Relevé à '+new Date().toLocaleTimeString('fr-FR'):'Connexion interrompue';
 }
 let active=false,errorShown=false,pulse=0,busy=false,refreshTimer=0,reading=false,began=0,queued=false,debounce=0,epoch=0;
@@ -114,7 +124,7 @@ async function change(cmd){
  try{
   const r=await sendMotor(cmd);const text=await r.text();
   if(token!==epoch)return;
-  if(!r.ok)throw Error(text);
+  if(!r.ok){disarm();errorShown=true;el('motorMsg').textContent=text||'Commande refusée';return}
   if(cmd.startsWith('start:'))pulse=setInterval(()=>change('set:'+slider.value),1800);
   el('motorMsg').textContent='Essai en cours';
  }catch(e){
@@ -131,7 +141,7 @@ slider.oninput=()=>{
  debounce=setTimeout(()=>{
   if(slider.disabled)return;
   const start=!active;active=true;began=performance.now();
-  el('remaining').textContent='30 s restantes';
+  el('remaining').textContent=start?'Demande de démarrage…':'Consigne en cours d’envoi…';
   change((start?'start:':'set:')+slider.value);
  },140);
 };
@@ -145,58 +155,149 @@ window.addEventListener('pagehide',()=>{const running=active;disarm();if(running
 refresh();
 </script></html>)HTML";
 
+#define VENTI_STRING_INNER(value) #value
+#define VENTI_STRING(value) VENTI_STRING_INNER(value)
+
 static const char installPage[] = UI_START R"HTML(
 <html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Mise à jour · Venti’Connect</title>)HTML" UI_CSS R"HTML(
-<style>main{max-width:590px}button{width:100%;margin-top:14px}#result{margin-top:12px}#result:empty{margin:0}.note{margin-bottom:14px}label:has(input[type=checkbox]){font-weight:450}#auto{margin-top:22px}</style>
+<title>Mise à jour et récupération · Venti’Connect</title>)HTML" UI_CSS R"HTML(
+<style>
+main{max-width:620px}.actions{display:grid;gap:14px}.actions h2{font-size:18px}
+.actions .note{margin:8px 0 14px}button{width:100%}#result{padding:12px 0}
+#result:empty{display:none}summary{cursor:pointer}details button{margin-top:10px}
+#recover{background:#834326}#recover:disabled{background:#e5ebe6;color:#536660}
+</style>
 <main><header><a href="/">← Venti’Connect</a><small>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</small></header>
-<h1>Mise à jour du firmware</h1>
+<h1>Mise à jour et récupération</h1>
+<p class="note">Une installation peut remplacer l’ancienne application et redémarre la carte. Maintiens l’alimentation.</p>
+<p id="result" role="status"></p>
+<div class="actions">
+<section class="box"><h2>Dernière version</h2>
+<p class="note">Télécharge la dernière version compatible depuis GitHub.</p>
+<button id="auto" type="button">Mettre à jour depuis GitHub</button></section>
 <form id="firmware-form" class="box">
-<label for="image">Fichier de l’application</label><input type="file" id="image" accept=".bin" required>
-<p class="note">Le transfert remplace l’ancienne application, même s’il est interrompu. Maintiens l’alimentation.</p>
-<label><input type="checkbox" id="replace" required autocomplete="off">J’autorise le remplacement de l’ancienne version.</label>
-<button id="send" type="submit">Installer le fichier</button><p id="result" role="status"></p>
-<button id="auto" type="button">Mise à jour automatique via GitHub</button>
-<small>Vérifie la dernière version pour cette carte. <a href="https://github.com/sctfic/Venti-connect" rel="noreferrer" target="_blank">Voir le dépôt</a></small></form>
-<footer><a href="/firmware">Récupération</a></footer></main>
+<label for="image">Fichier du firmware</label><input type="file" id="image" accept=".bin" required>
+<p class="note">Choisis un fichier d’application VentiDiagnostic ou Boisurel.</p>
+<button id="send" type="submit">Installer le fichier</button></form>
+<section class="box" id="boisurel-section"><h2>Récupération Boisurel</h2>
+<p class="note">Télécharge et vérifie l’application d’origine. Les données et réglages ne sont pas réinstallés.</p>
+<button id="recover" type="button">Restaurer Boisurel depuis GitHub</button></section>
+<details class="box"><summary>Applications déjà en mémoire</summary>
+<button id="stock" type="button">Réutiliser la copie d’origine vérifiée</button>
+<button id="rollback" type="button">Démarrer sur l’application précédente</button></details>
+</div>
+<footer><nav><a href="/partitions">Mémoire</a><a href="https://github.com/sctfic/Venti-connect" rel="noreferrer" target="_blank">Dépôt GitHub</a></nav></footer></main>
 <script>
-const form=document.getElementById('firmware-form'),msg=document.getElementById('result'),btn=document.getElementById('send');
-const autoBtn=document.getElementById('auto'),chip=')HTML" BUNDLE_NAME R"HTML(',version=')HTML" VENTI_VERSION R"HTML(';
-autoBtn.onclick=async ()=>{
- btn.disabled=autoBtn.disabled=true;let restarting=false;
- try{
-  msg.textContent='Téléchargement depuis GitHub…';
-  const url='https://raw.githubusercontent.com/sctfic/Venti-connect/main/distribution/'+chip+'.vcu';
-  const response=await fetch(url,{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(45000)});
-  if(!response.ok)throw Error('Version GitHub indisponible. Le formulaire local reste accessible.');
-  const data=new Uint8Array(await response.arrayBuffer());
-  if(data.length<20||data.length>2110000||String.fromCharCode(...data.slice(0,4))!=='VNT1'||data[4]!==({esp32:0,esp32s3:9})[chip])throw Error('Paquet incompatible.');
-  const next=Array.from(data.slice(5,8)),value=v=>v.reduce((a,b)=>a*256+Number(b),0);
-  if(value(next)<=value(version.split('.'))){msg.textContent='Version '+version+' à jour.';return}
-  const send=async path=>{
-   const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Venti-Replace':'oui'},body:data});
-   const text=await r.text();if(!r.ok)throw Error(text);return text;
-  };
-  msg.textContent='Contrôle du paquet avant écriture…';await send('/update/check');
-  if(!confirm('Installer la version '+next.join('.')+' ? Cette opération remplace l’ancienne application en mémoire et redémarre la carte.')){msg.textContent='Installation annulée.';return}
-  msg.textContent='Installation en cours. Maintiens l’alimentation.';
-  msg.textContent=await send('/update/github');restarting=true;
- }catch(e){msg.textContent=e.message||'Connexion interrompue. Vérifie la version active.'}
- finally{if(!restarting)btn.disabled=autoBtn.disabled=false}
+const el=id=>document.getElementById(id);
+const form=el('firmware-form'), message=el('result'), image=el('image');
+const buttons=['send','auto','recover','rollback','stock'].map(el);
+const board=')HTML" BUNDLE_NAME R"HTML(', version=')HTML" VENTI_VERSION R"HTML(';
+const referenceSize=)HTML" VENTI_STRING(VENTI_REFERENCE_SIZE) R"HTML(;
+const base='https://raw.githubusercontent.com/sctfic/Venti-connect/main/distribution/';
+el('boisurel-section').hidden=board!=='esp32';
+
+async function perform(action){
+ buttons.forEach(button=>button.disabled=true);
+ image.disabled=true;
+ let restarting=false;
+ try{restarting=await action()}
+ catch(error){message.textContent=error.message||'Connexion interrompue. Vérifie la version active.'}
+ finally{
+  if(!restarting){
+   buttons.forEach(button=>button.disabled=false);
+   image.disabled=false;
+  }
+ }
+}
+
+async function download(name,maxSize){
+ message.textContent='Téléchargement de '+name+' depuis GitHub…';
+ const response=await fetch(base+name,{
+  cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(45000)
+ });
+ if(response.status===404&&name==='boisurel.esp32.bin')
+  throw Error('Le fichier Boisurel est absent du dépôt. Tu peux choisir ta copie locale sur cette page.');
+ if(!response.ok)throw Error('Téléchargement impossible (HTTP '+response.status+').');
+ const length=Number(response.headers.get('Content-Length'));
+ if(length>maxSize)throw Error('La taille annoncée est incompatible avec cette carte.');
+ const bytes=await response.arrayBuffer();
+ if(bytes.byteLength>maxSize)throw Error('Le fichier dépasse la taille maximale.');
+ return bytes;
+}
+
+function postImage(path,body,replace=false){
+ const headers={'Content-Type':'application/octet-stream'};
+ if(replace)headers['X-Venti-Replace']='oui';
+ return fetch(path,{method:'POST',headers,body});
+}
+
+async function answer(response){
+ const text=await response.text();
+ if(!response.ok)throw Error(text||('Requête refusée (HTTP '+response.status+').'));
+ return text;
+}
+
+async function verifyReference(file,required){
+ if(file instanceof Blob ? file.size!==referenceSize : file.byteLength!==referenceSize){
+  if(required)throw Error('La taille du fichier Boisurel ne correspond pas à la référence.');
+  return false;
+ }
+ message.textContent='Vérification de l’empreinte sur la carte, sans écriture…';
+ const check=await postImage('/verification',file);
+ if(!required&&check.status===400&&check.headers.get('X-Venti-Reference')==='mismatch')return false;
+ await answer(check);
+ return true;
+}
+
+async function install(path,file,prompt,replace=false){
+ if(!confirm(prompt)){message.textContent='Opération annulée.';return false}
+ message.textContent='Installation en cours. Maintiens l’alimentation.';
+ message.textContent=await answer(await postImage(path,file,replace));
+ return true;
+}
+
+el('auto').onclick=()=>perform(async()=>{
+ const data=new Uint8Array(await download(board+'.vcu',2110000));
+ const chipId=board==='esp32'?0:9;
+ if(data.length<20||String.fromCharCode(...data.slice(0,4))!=='VNT1'||data[4]!==chipId)
+  throw Error('Paquet incompatible avec cette carte.');
+ const next=Array.from(data.slice(5,8));
+ const number=parts=>parts.reduce((sum,part)=>sum*256+Number(part),0);
+ if(number(next)<=number(version.split('.'))){
+  message.textContent='Version '+version+' à jour.';
+  return false;
+ }
+ message.textContent='Contrôle du paquet avant écriture…';
+ await answer(await postImage('/update/check',data));
+ return install('/update/github',data,'Installer la version '+next.join('.')+' et redémarrer ?',true);
+});
+
+form.onsubmit=event=>{
+ event.preventDefault();
+ const file=image.files[0];
+ if(!file)return;
+ return perform(async()=>{
+  if(file.size===0||file.size>2097152)throw Error('Choisis un fichier d’application de taille compatible.');
+  const requiresReference=board==='esp32'&&file.name.toLowerCase()==='boisurel.esp32.bin';
+  if(await verifyReference(file,requiresReference))
+   return install('/boisurel',file,'Restaurer l’application d’origine vérifiée et redémarrer ?');
+  return install('/update',file,'Installer '+file.name+', remplacer l’ancienne application et redémarrer ?',true);
+ });
 };
-form.onsubmit=async e=>{
- e.preventDefault();const file=document.getElementById('image').files[0];
- if(!file||!document.getElementById('replace').checked)return;
- if(!confirm('Installer '+file.name+' et redémarrer la carte ?'))return;
- btn.disabled=autoBtn.disabled=true;msg.textContent='Transfert en cours…';
- try{
- const r=await fetch('/update',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Venti-Replace':'oui'},body:file});
- const answer=await r.text();msg.textContent=answer;
- if(!r.ok){btn.disabled=autoBtn.disabled=false;return}
- form.reset();msg.textContent='Redémarrage en cours. Rouvre l’accueil pour vérifier la version installée.';
- }catch{msg.textContent='Transfert interrompu. Vérifie la version active avant de réessayer.';btn.disabled=autoBtn.disabled=false}
-};
+
+el('recover').onclick=()=>perform(async()=>{
+ if(board!=='esp32')return false;
+ const file=await download('boisurel.esp32.bin',referenceSize);
+ await verifyReference(file,true);
+ return install('/boisurel',file,'Restaurer l’application Boisurel vérifiée et redémarrer ?');
+});
+el('stock').onclick=()=>perform(()=>install('/boisurel',undefined,'Démarrer sur la copie d’origine vérifiée ?'));
+el('rollback').onclick=()=>perform(()=>install('/revenir',undefined,'Redémarrer sur l’application précédente ?'));
 </script></html>)HTML";
+
+#undef VENTI_STRING
+#undef VENTI_STRING_INNER
+
 static const char rebootPage[] = UI_START R"HTML(
 <html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Redémarrage · Venti’Connect</title>)HTML" UI_CSS R"HTML(

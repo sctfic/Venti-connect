@@ -93,7 +93,7 @@ $image = Join-Path $sortie $nomImage
 $bytes = [IO.File]::ReadAllBytes((Join-Path $sortie 'VentiDiagnostic.ino.bin'))
 # Keep the manual installer embedded even when LittleFS or GitHub is unavailable.
 $contenu = [Text.Encoding]::ASCII.GetString($bytes)
-foreach ($motif in @('/update', 'id="firmware-form"', 'id="image"', "fetch('/update'", '/update/github', '/api/mesures', '/reboot')) {
+foreach ($motif in @('/update', 'id="firmware-form"', 'id="image"', "install('/update'", '/update/github', '/api/mesures', '/reboot')) {
     if (-not $contenu.Contains($motif)) { throw "Formulaire de mise à jour local absent de l’image." }
 }
 $code = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot 'VentiDiagnostic.ino')

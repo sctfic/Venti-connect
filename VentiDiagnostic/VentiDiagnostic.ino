@@ -9,17 +9,17 @@
 #include "AccesWifi.local.h"
 #include "Retour.h"
 #include "Centrale.h"
+#include "Capteurs.h"
+#include "MesuresAnalogiques.h"
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.1"
+#define VENTI_VERSION "0.4.4"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
-#define REFERENCE_INFO "Banc S3 uniquement. La référence est VentiDiagnostic S3 0.1.0."
 constexpr char networkName[] = "VentiDiagnostic-S3";
 constexpr esp_chip_id_t targetChip = ESP_CHIP_ID_ESP32S3;
 #else
-#define REFERENCE_INFO "Référence Boisurel 260311. Les fichiers de données et réglages ne sont pas restaurés."
 constexpr char networkName[] = "VentiDiagnostic";
 constexpr esp_chip_id_t targetChip = ESP_CHIP_ID_ESP32;
 #endif
@@ -30,13 +30,9 @@ static esp_timer_handle_t restartTimer;
 static std::atomic<bool> restartScheduled{false};
 static bool otaRoutesReady;
 static int64_t receiveDeadline;
-#if CONFIG_IDF_TARGET_ESP32
-static unsigned long sensorPowerOn;
-#endif
 static int64_t verifiedUntil;
 // Auto-accept after the local OTA routes have been registered. No user action or countdown.
 extern "C" bool verifyRollbackLater(void) { return true; }
-static bool sensorsReady;
 static uint8_t uploadBuffer[4096];
 
 #if CONFIG_IDF_TARGET_ESP32
@@ -94,88 +90,6 @@ static unsigned readingAdc(uint8_t pin) {
 
 #include "Interface.h"
 
-static const char updatePage[] = R"HTML(<!doctype html>
-<html lang="fr"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mise à jour VentiDiagnostic</title>
-<h1>Mise à jour du firmware</h1>
-<p><a href="/">Accueil</a> · <a href="/update">Envoi rapide</a></p>
-<p>Choisis une image d’application pour cette carte. La mise à jour réécrit l’emplacement de l’application précédente.</p>
-<p id="trial">Vérification de l’état du démarrage…</p>
-<form id="firmware-form">
-  <input id="image" type="file" accept=".bin" required aria-label="Image du firmware">
-  <p><label><input id="replace" type="checkbox" autocomplete="off" required> J’autorise le remplacement de l’ancienne application.</label></p>
-  <button>Installer</button>
-</form>
-<p><button id="rollback">Démarrer sur l’application précédente</button></p>
-<h2>Restaurer la version de référence</h2>
-<p>)HTML" REFERENCE_INFO R"HTML(</p>
-<p><a href="/partitions">Vérifier les emplacements et l’état d’essai</a></p>
-<p><button id="stock">Réutiliser la copie en mémoire</button></p>
-<p>Si la copie est absente, choisis le fichier d’application d’origine. Il sera contrôlé avant l’écriture puis relu en mémoire.</p>
-<input id="original" type="file" accept=".bin" aria-label="Application d’origine">
-<button id="restore">Vérifier et restaurer le fichier</button>
-<p id="status" role="status"></p>
-<script>
-  const status = document.querySelector('#status');
-  const buttons = Array.from(document.querySelectorAll('button'));
-  fetch('/partitions', {cache:'no-store'}).then(r => r.text()).then(t => {
-    document.querySelector('#trial').textContent = t.includes('essai=oui') ?
-      'Validation automatique en attente. Vérifie l’alimentation.' : 'Aucune confirmation manuelle requise.';
-  }).catch(() => { document.querySelector('#trial').textContent = 'État du démarrage inconnu.'; });
-  async function action(path, body) {
-    buttons.forEach(button => button.disabled = true);
-    status.textContent = 'Opération en cours…';
-    let rebooting = false;
-    try {
-      const headers = {'Content-Type': 'application/octet-stream'};
-      if (path === '/firmware' && document.querySelector('#replace').checked) {
-        document.querySelector('#replace').checked = false;
-        if (!confirm('Même un transfert interrompu peut détruire l’ancienne application. Continuer ?')) {
-          status.textContent = 'Mise à jour annulée.'; return;
-        }
-        headers['X-Venti-Replace'] = 'oui';
-      }
-      if (path === '/boisurel' && body) {
-        status.textContent = 'Vérification du fichier sans écriture…';
-        const check = await fetch('/verification', {method: 'POST', headers, body});
-        if (!check.ok) { status.textContent = await check.text(); return; }
-        if (!confirm('Fichier reconnu. Restaurer cette version et redémarrer ?')) {
-          status.textContent = 'Restauration annulée.'; return;
-        }
-        status.textContent = 'Restauration en cours. Maintiens l’alimentation.';
-      }
-      const result = await fetch(path, {
-        method: 'POST',
-        headers,
-        body
-      });
-      status.textContent = await result.text();
-      rebooting = result.ok;
-    } catch (error) {
-      status.textContent = 'Connexion interrompue. Vérifie la version après reconnexion au Wi-Fi.';
-    } finally {
-      if (!rebooting) buttons.forEach(button => button.disabled = false);
-    }
-  }
-  document.querySelector('#firmware-form').onsubmit = (event) => {
-    event.preventDefault();
-    const file = document.querySelector('#image').files[0];
-    if (file && confirm('Réécrire l’emplacement de l’application précédente ?')) action('/firmware', file);
-  };
-  document.querySelector('#stock').onclick = () => {
-    if (confirm('Démarrer sur la copie de référence si elle est intacte ?')) action('/boisurel');
-  };
-  document.querySelector('#restore').onclick = () => {
-    const file = document.querySelector('#original').files[0];
-    if (file) action('/boisurel', file);
-    else status.textContent = 'Choisis le fichier d’origine.';
-  };
-  document.querySelector('#rollback').onclick = () => {
-    if (confirm('Redémarrer sur l’application précédente ?')) action('/revenir');
-  };
-</script></html>)HTML";
-
 static esp_err_t sendText(httpd_req_t *request, const char *status, const char *message) {
     httpd_resp_set_status(request, status);
     httpd_resp_set_type(request, "text/plain; charset=utf-8");
@@ -198,15 +112,21 @@ static IPAddress webAddress() {
     return VENTI_DHCP ? WiFi.localIP() : WiFi.softAPIP();
 }
 
-static bool localAction(httpd_req_t *request) {
+static const char *localActionRejection(httpd_req_t *request) {
     const IPAddress address = webAddress();
-    if (!address) return false;
+    if (!address) return "adresse_wifi_indisponible";
     const String host = address.toString();
+    if (!headerEquals(request, "Host", host.c_str()) &&
+        !headerEquals(request, "Host", (host + ":80").c_str())) return "hote_inattendu";
+    if (headerEquals(request, "Sec-Fetch-Site", "cross-site")) return "requete_inter_site";
     const String origin = String("http://") + host;
-    // Browsers must stay same-origin. Direct API clients may omit Origin.
-    return (headerEquals(request, "Host", host.c_str()) || headerEquals(request, "Host", (host + ":80").c_str())) &&
-           !headerEquals(request, "Sec-Fetch-Site", "cross-site") &&
-           (!httpd_req_get_hdr_value_len(request, "Origin") || headerEquals(request, "Origin", origin.c_str()));
+    if (httpd_req_get_hdr_value_len(request, "Origin") &&
+        !headerEquals(request, "Origin", origin.c_str())) return "origine_inattendue";
+    return nullptr;
+}
+
+static bool localAction(httpd_req_t *request) {
+    return localActionRejection(request) == nullptr;
 }
 
 static bool pendingVerification() {
@@ -256,7 +176,6 @@ static esp_err_t queueRestart(httpd_req_t *request) {
 #include "Moteur.h"
 
 static esp_err_t rebootDevice(httpd_req_t *request) {
-    if (!localAction(request)) return sendText(request, "403 Forbidden", "Origine refusée.");
     OtaLock lock;
     if (!lock || restartScheduled || motorBusy || pendingVerification() || !selectedIsRunning())
         return sendText(request, "409 Conflict", "Redémarrage indisponible. Arrête le test moteur et vérifie l’état OTA.");
@@ -323,7 +242,10 @@ static esp_err_t verifyReferenceFile(httpd_req_t *request) {
         if (!receiveFirmwareBytes(request, uploadBuffer, n) || !sha.add(uploadBuffer, n)) return ESP_FAIL;
         remaining -= n;
     }
-    if (!sha.matches()) return sendText(request, "400 Bad Request", "Empreinte incorrecte. Aucune écriture.");
+    if (!sha.matches()) {
+        httpd_resp_set_hdr(request, "X-Venti-Reference", "mismatch");
+        return sendText(request, "400 Bad Request", "Empreinte incorrecte. Aucune écriture.");
+    }
     verifiedUntil = esp_timer_get_time() + 120000000LL;
     return sendText(request, "200 OK", "Fichier de référence vérifié. Aucune écriture.");
 }
@@ -427,135 +349,74 @@ static esp_err_t uploadFirmware(httpd_req_t *request) {
 
 #include "Distribution.h"
 
-static uint8_t crc8(const uint8_t *bytes) {
-    uint8_t crc = 0xff;
-    for (size_t byte = 0; byte < 2; ++byte) {
-        crc ^= bytes[byte];
-        for (size_t bit = 0; bit < 8; ++bit) {
-            crc = (crc & 0x80) ? (crc << 1) ^ 0x31 : crc << 1;
-        }
-    }
-    return crc;
-}
-
-static const char *sensorResult = "attente";
-static bool readSensor(uint8_t address, const uint8_t *command, size_t count, uint8_t *reply) {
-    Wire.beginTransmission(address);
-    Wire.write(command, count);
-    const uint8_t result = Wire.endTransmission();
-    if (result != 0) {
-        sensorResult = result == 2 ? "nack" : result == 5 ? "timeout" : "erreur_bus";
-        return false;
-    }
-    delay(20);
-    if (Wire.requestFrom(address, uint8_t{6}) != 6) { sensorResult = "lecture_incomplete"; return false; }
-    for (size_t index = 0; index < 6; ++index) reply[index] = Wire.read();
-    if (crc8(reply) != reply[2] || crc8(reply + 3) != reply[5]) { sensorResult = "crc"; return false; }
-    sensorResult = "ok";
-    return true;
-}
-
-static void formatSensor(char *text, size_t capacity, uint8_t address, bool detectSht4) {
-    strcpy(text, "null");
-    if (!sensorsReady) { sensorResult = "initialisation"; return; }
-    constexpr uint8_t measureSht4[] = {0xfd};
-    constexpr uint8_t measureSht3[] = {0x24, 0x00};
-    // On the unknown indoor variant, 0x24 alone is a heater command on SHT4x.
-    constexpr uint8_t measureIndoorSht3[] = {0x2c, 0x06};
-    uint8_t reply[6];
-    const bool sht4 = detectSht4 && readSensor(address, measureSht4, sizeof(measureSht4), reply);
-    if (!sht4 && !readSensor(address, detectSht4 ? measureIndoorSht3 : measureSht3, 2, reply)) return;
-
-    const float rawTemperature = (reply[0] << 8) | reply[1];
-    const float rawHumidity = (reply[3] << 8) | reply[4];
-    const float temperature = -45.0f + 175.0f * rawTemperature / 65535.0f;
-    const float humidity = sht4 ? -6.0f + 125.0f * rawHumidity / 65535.0f
-                               : 100.0f * rawHumidity / 65535.0f;
-    snprintf(text, capacity, "{\"temperature_C\":%.2f,\"humidite_pct\":%.2f,\"famille\":\"%s\"}",
-             temperature, constrain(humidity, 0.0f, 100.0f), sht4 ? "SHT4x" : "SHT3x");
-}
-
-#if CONFIG_IDF_TARGET_ESP32
-// The sensor task owns Wire. A stalled I2C peripheral must never block OTA.
-static portMUX_TYPE sampleLock = portMUX_INITIALIZER_UNLOCKED;
-static char lastInside[96] = "null", lastIntake[96] = "null";
-static const char *last44 = "attente", *last45 = "attente";
-static uint32_t lastFrequency;
-static unsigned long lastSampleTime;
-static bool sensorTaskStarted;
-
-static void sensorWorker(void *) {
-    while (millis() - sensorPowerOn < 3000UL) delay(100);
-    unsigned failed = 0;
-    uint32_t busFrequency = 100000;
-    for (;;) {
-        if (!sensorsReady) {
-            sensorsReady = Wire.begin(21, 22, busFrequency);
-            if (sensorsReady) Wire.setTimeOut(40);
-        }
-        char inside[96], intake[96];
-        formatSensor(inside, sizeof(inside), 0x44, true);
-        const char *result44 = sensorResult;
-        formatSensor(intake, sizeof(intake), 0x45, false);
-        const unsigned long measured = millis();
-        portENTER_CRITICAL(&sampleLock);
-        strcpy(lastInside, inside);
-        strcpy(lastIntake, intake);
-        lastSampleTime = measured;
-        last44 = result44;
-        last45 = sensorResult;
-        lastFrequency = busFrequency;
-        portEXIT_CRITICAL(&sampleLock);
-        if (inside[0] == 'n' && intake[0] == 'n') {
-            if (++failed >= 2) {
-                if (sensorsReady) Wire.end();
-                sensorsReady = false;
-                busFrequency = busFrequency == 100000 ? 50000 : 100000;
-                failed = 0;
-            }
-        } else failed = 0;
-        delay(15000);
-    }
-}
-#endif
-
 static esp_err_t measures(httpd_req_t *request) {
-    char inside[96] = "null", intake[96] = "null", json[768];
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_type(request, "application/json");
 #if CONFIG_IDF_TARGET_ESP32
+    char inside[96], intake[96], json[1040];
     portENTER_CRITICAL(&sampleLock);
     const unsigned long measured = lastSampleTime;
-    const char *result44 = last44, *result45 = last45;
+    const unsigned long sequence = sampleSequence, duration = lastSampleDuration;
+    const SensorDiagnostic result44 = last44, result45 = last45;
+    const int sda = lastSda, scl = lastScl;
     const uint32_t frequency = lastFrequency;
     strcpy(inside, lastInside);
     strcpy(intake, lastIntake);
     portEXIT_CRITICAL(&sampleLock);
-    const unsigned long age = millis() - measured;
+    const unsigned long now = millis();
+    const unsigned long age = measured ? now - measured : 0;
     if (!measured || age > 45000UL) {
         strcpy(inside, "null");
         strcpy(intake, "null");
     }
-    const bool waiting = sensorTaskStarted && !measured && millis() - sensorPowerOn < 15000UL;
-    char speed[16] = "null";
+    const bool waiting = sensorTaskStarted && !measured && now - sensorPowerOn < 15000UL;
+    const unsigned panel = readingAdc(32), outside = readingAdc(35);
+    const unsigned supply = readingAdc(33), rail = readingAdc(34);
+    const unsigned supplySenseMv = analogReadMilliVolts(33);
+    const int gpio25 = digitalRead(25);
+    char speed[16] = "null", panelC[16], outsideC[16], supplyV[16], roof[48] = "null";
     const int rpm = fanRpm.load();
     if (rpm >= 0) snprintf(speed, sizeof(speed), "%d", rpm);
+    formatAnalogNumber(panelC, sizeof(panelC), thermistorCelsius(panel, -15.0, 135.0));
+    const double exterior = thermistorCelsius(outside, -25.0, 60.0);
+    formatAnalogNumber(outsideC, sizeof(outsideC), exterior);
+    if (std::isfinite(exterior)) snprintf(roof, sizeof(roof), "{\"temperature_C\":%s}", outsideC);
+    const double mainVolts = supply && supply < 4095 && supplySenseMv && mainDividerRatio
+        ? supplySenseMv * mainDividerRatio / 1000.0 : NAN;
+    formatAnalogNumber(supplyV, sizeof(supplyV), mainVolts);
     snprintf(json, sizeof(json),
-             "{\"interieur\":%s,\"air_entrant\":%s,\"exterieur\":null,\"lecture_en_cours\":%s,"
-             "\"adc_brut_12_bits\":{\"thermistance_panneau\":%u,"
-             "\"thermistance_exterieure\":%u,\"alimentation_principale\":%u,\"ligne_12V\":%u},"
+             "{\"interieur\":%s,\"air_entrant\":%s,\"exterieur\":%s,\"lecture_en_cours\":%s,"
+             "\"adc_brut_12_bits\":{\"thermistance_panneau\":%u,\"thermistance_exterieure\":%u,"
+             "\"alimentation_principale\":%u,\"ligne_12V\":%u},"
+             "\"analogique\":{\"panneau_C\":%s,\"exterieur_C\":%s,\"alimentation_V\":%s,\"gpio33_mV\":%u,\"alimentation_etalonnage\":%s},"
              "\"ventilateur_tr_min\":%s,\"etat_gpio25\":%d,\"repos_moteur_configure\":%s,\"sous_tension_detectee\":%s,"
              "\"essai_moteur\":%s,\"consigne_pct\":%u,\"reste_essai_s\":%u,\"etat_moteur\":\"%s\","
-             "\"i2c\":{\"hz\":%u,\"0x44\":\"%s\",\"0x45\":\"%s\",\"age_ms\":%lu}}",
-             inside, intake, waiting ? "true" : "false", readingAdc(32), readingAdc(35), readingAdc(33), readingAdc(34), speed, digitalRead(25),
-             motorIdleConfigured && !motorBusy ? "true" : "false", powerSampleOK() ? "false" : "true",
+             "\"i2c\":{\"hz\":%u,\"0x44\":\"%s\",\"0x45\":\"%s\",\"age_ms\":%lu,\"timeout_ms\":%u,"
+             "\"sda_repos\":%d,\"scl_repos\":%d,\"numero\":%lu,\"fin_ms_depuis_demarrage\":%lu,"
+             "\"duree_ms\":%lu,\"detail\":{\"0x44\":",
+             inside, intake, roof, waiting ? "true" : "false", panel, outside, supply, rail,
+             panelC, outsideC, supplyV, supplySenseMv, mainDividerRatio > 0 ? "true" : "false",
+             speed, gpio25, motorIdleConfigured && !motorBusy ? "true" : "false",
+             stockPowerLow(supply, gpio25 == HIGH) ? "true" : "false",
              motorBusy ? "true" : "false", motorPercent.load(), secondsLeft(), motorStatus.load(),
-             unsigned(frequency), result44, result45, age);
+             unsigned(frequency), result44.last().status, result45.last().status, age, unsigned(sensorTimeoutMs),
+             sda, scl, sequence, measured, duration);
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK) return ESP_FAIL;
+    formatSensorDiagnostic(json, sizeof(json), result44);
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, ",\"0x45\":") != ESP_OK) return ESP_FAIL;
+    formatSensorDiagnostic(json, sizeof(json), result45);
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, "}},\"journal_moteur\":") != ESP_OK) return ESP_FAIL;
+    formatMotorLog(json, sizeof(json));
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, "}") != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(request, nullptr, 0);
 #else
-    snprintf(json, sizeof(json), "{\"interieur\":%s,\"air_entrant\":%s,\"exterieur\":null,\"adc_brut_12_bits\":null,"
-             "\"ventilateur_tr_min\":null,\"etat_gpio25\":null}", inside, intake);
+    return httpd_resp_sendstr(request,
+        "{\"interieur\":null,\"air_entrant\":null,\"exterieur\":null,\"adc_brut_12_bits\":null,"
+        "\"ventilateur_tr_min\":null,\"etat_gpio25\":null}");
 #endif
-    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    httpd_resp_set_type(request, "application/json");
-    return httpd_resp_sendstr(request, json);
 }
 
 static esp_err_t partitions(httpd_req_t *request) {
@@ -628,6 +489,7 @@ void setup() {
     const httpd_uri_t routes[] = {
         {"/", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, homePage); }, nullptr},
         {"/mesures", HTTP_GET, measures, nullptr},
+        {"/mesure", HTTP_GET, measures, nullptr},
         {"/api/mesures", HTTP_GET, measures, nullptr},
         {"/reboot", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, rebootPage); }, nullptr},
         {"/reboot", HTTP_POST, rebootDevice, nullptr},
@@ -637,7 +499,7 @@ void setup() {
         {"/update", HTTP_POST, uploadFirmware, nullptr},
         {"/update/check", HTTP_POST, githubUpdate, nullptr},
         {"/update/github", HTTP_POST, githubUpdate, nullptr},
-        {"/firmware", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, updatePage); }, nullptr},
+        {"/firmware", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, installPage); }, nullptr},
         {"/firmware", HTTP_POST, uploadFirmware, nullptr},
         {"/verification", HTTP_POST, verifyReferenceFile, nullptr},
         {"/boisurel", HTTP_POST, uploadFirmware, nullptr},

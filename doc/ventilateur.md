@@ -37,3 +37,11 @@ Le diagnostic distingue une mesure de zéro tour d’une absence de mesure. En c
 Ces nombres correspondent à des lectures ADC sur l’exemplaire étudié. Ils ne constituent ni des tensions exprimées en volts ni une spécification constructeur. Avant toute commande en charge, vérifier les niveaux au reset, la polarité, la tension réelle du rail, le fonctionnement du PIC, le retour de rotation et les effets d’une perte de communication.
 
 Documentation technique · [LEDC Arduino-ESP32 2.0.17](https://github.com/espressif/arduino-esp32/blob/2.0.17/cores/esp32/esp32-hal-ledc.c) · [Compteur PCNT Espressif](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32/api-reference/peripherals/pcnt.html)
+
+## Conversion et diagnostic depuis la 0.4.3
+
+L’écran « Capteurs et alimentation » affiche la valeur brute de l’alimentation principale et la tension mesurée sur l’entrée GPIO 33. Pour afficher la tension avant le pont diviseur, relever le rapport du pont ou mesurer simultanément la tension d’alimentation et la tension sur l’entrée ESP32. Créer ensuite `VentiDiagnostic/Alimentation.local.h` avec une définition `#define VENTI_MAIN_DIVIDER_RATIO` suivie du rapport observé. La tension affichée vaut `gpio33_mV × rapport / 1000`. Sans rapport connu, `alimentation_V` reste à `null`. La protection moteur continue d’utiliser les seuils en points ADC.
+
+Le champ `journal_moteur` contient la dernière commande significative ou refusée, le dernier PWM appliqué et le dernier motif d’arrêt. Un arrêt côté firmware fournit les dernières valeurs contrôlées de GPIO 25, des ADC 33 et 34, le régime et le PWM précédant l’arrêt. La valeur `-1` signale un contrôle indisponible ou jamais effectué. Les renouvellements à consigne inchangée n’effacent pas le compte rendu du démarrage.
+
+La 0.4.1 affichait 30 secondes dès le déplacement du curseur. Depuis la 0.4.3, le compteur vient uniquement de la carte. Un refus HTTP reste affiché dans la section d’essai, et l’état moteur rend visible un arrêt précoce déclenché par le firmware.

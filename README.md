@@ -8,6 +8,16 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Sondes, adresses I²C et décodage des mesures](doc/capteurs.md)
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 
+## Version 0.4.4
+
+La page `/update` réunit la dernière version GitHub, le sélecteur d’application locale et la récupération Boisurel. L’ancienne adresse `/firmware` ouvre la même page. Le firmware reconnaît l’image Boisurel de référence à son empreinte et contrôle la restauration. Les options de basculement entre applications restent disponibles dans le volet « Applications déjà en mémoire ». Voir les [détails de la récupération](doc/mise-a-jour.md).
+
+## Version 0.4.3
+
+L’écran affiche les degrés Celsius des thermistances à côté des lectures brutes. La mesure en volts de l’alimentation demande le rapport du pont diviseur. Le JSON des mesures contient le détail du dernier cycle I²C et des dernières opérations du moteur.
+
+Le bouton de redémarrage envoie un POST standard sans clé ni contrôle d’origine. Un GET affiche la page. Le POST conserve les contrôles d’état du moteur, de la mise à jour et de l’alimentation.
+
 ## Version 0.4.1
 
 L’accueil affiche les températures, l’humidité, le régime et les mesures électriques. Les SHT sont interrogés en arrière-plan. Les thermistances restent en valeurs brutes tant que leur étalonnage manque. **Déplacer le curseur PWM démarre le moteur.** Chaque changement de consigne relance un essai de 30 secondes. Le tableau affiche le régime et le temps restant. Il n’assure aucune régulation automatique.

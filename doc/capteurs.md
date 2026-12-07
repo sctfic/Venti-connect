@@ -12,22 +12,22 @@
 | Extérieur, au bout d’un câble d’environ 1,5 m | ADC1, GPIO 35 | Thermistance extérieure optionnelle. L’affectation de la prise et le point de mesure sous les tuiles restent à contrôler. |
 | Sonde intérieure sans fil | Voie radio distincte | Le logiciel constructeur contient un chemin Bluetooth Low Energy. Aucun relevé radio validé dans cette version. |
 
-Les adresses I²C sont exprimées sur **7 bits**. Avec Arduino Wire, passer directement `0x44` ou `0x45`. Le bus est commun aux capteurs, avec SDA sur GPIO 21 et SCL sur GPIO 22. L’initialisation d’origine met GPIO 12 à zéro puis attend environ trois secondes avant le bus. Le diagnostic utilise 100 kHz.
+Les adresses I²C sont exprimées sur **7 bits**. Avec Arduino Wire, passer directement `0x44` ou `0x45`. Le bus est commun aux capteurs, avec SDA sur GPIO 21 et SCL sur GPIO 22. L’initialisation d’origine met GPIO 12 à zéro puis attend environ trois secondes avant le bus. Boisurel laisse le pilote choisir la fréquence par défaut et configure un délai de transaction de 50 ms. Le diagnostic commence à 100 kHz.
 
 Le marquage rapporté sur la sonde distante concorde avec le [prolongateur I²C P82B715 de Texas Instruments](https://www.ti.com/lit/ds/symlink/p82b715.pdf). Ce composant est transparent pour l’adressage. La longueur du câble à elle seule ne permet pas de déduire une liaison RS-485. La fonction de chaque conducteur et la tension sur le câble ne sont pas établies.
 
 ## Lire température et humidité
 
 1. Envoyer la commande de mesure à l’adresse choisie, octet de poids fort en premier, puis terminer la transmission.
-2. Attendre 20 ms dans cette implémentation et demander six octets de réponse.
+2. Attendre 20 ms pour le SHT3x ou 10 ms pour le SHT4x, comme dans le binaire Boisurel, puis demander six octets.
 3. Contrôler les deux CRC séparément. En cas d’échec ou de réponse incomplète, signaler une mesure indisponible.
 4. Convertir uniquement après validation, avec la formule de la famille interrogée.
 
 | Chemin | Octets envoyés | Usage |
 |---|---|---|
-| SHT3x sur `0x45` | `24 00` | Mesure unique haute répétabilité sans étirement de l’horloge. |
-| SHT3x sur `0x44` | `2C 06` | Variante haute répétabilité avec étirement de l’horloge. Utilisée en repli par la 0.3.0. |
-| SHT4x sur `0x44` | `FD` | Première tentative de la 0.3.0 pour la variante intérieure. Une adresse seule ne suffit pas à reconnaître la famille. |
+| SHT3x identifié | `24 00` | Mesure unique haute répétabilité sans étirement de l’horloge. En 0.4.2, utilisée sur `0x45` et sur `0x44` après identification SHT3x. |
+| SHT3x sur `0x44` | `2C 06` | Variante haute répétabilité avec étirement de l’horloge. Utilisée en repli pour reconnaître le SHT3x intérieur. |
+| SHT4x sur `0x44` | `FD` | Première tentative tant que la famille de la sonde intérieure est inconnue. Une adresse seule ne suffit pas à reconnaître la famille. |
 
 Sur une sonde de famille inconnue, éviter d’envoyer `24` seul. Cette commande a une autre fonction sur des SHT4x et peut activer leur chauffage.
 
@@ -50,7 +50,14 @@ Sources techniques · [Sensirion SHT3x-DIS](https://sensirion.com/media/document
 
 ## Thermistances et autres périphériques
 
-La 0.3.0 conserve des valeurs brutes sur 12 bits de 0 à 4 095. Elle élimine une première lecture et moyenne les 16 suivantes. Pour convertir en degrés, il faut retrouver le sens du pont diviseur, sa résistance fixe, la loi de la thermistance et l’étalonnage ADC. Une entrée saturée, à zéro ou débranchée ne doit pas devenir une température plausible par défaut.
+Les mesures ADC restent visibles sur 12 bits. Les routines Boisurel aux adresses `0x400dae2c` et `0x400db13c` convertissent les deux thermistances avec les mêmes constantes. Pour une lecture brute `a`, la forme du calcul est la suivante.
+
+```text
+rapport = 0,9900000095 × (4096 / (a + 160) − 1)
+température = 1 / (0,0002958579862 × ln(rapport) + 0,003354016459) − 273,15
+```
+
+Le firmware 0.4.3 garde une mesure absente si l’ADC vaut zéro, si le logarithme est hors domaine ou si la température sort de la plage de validité déduite de Boisurel. Les plages sont de −15 à 135 °C pour le panneau et de −25 à 60 °C pour la thermistance extérieure, bornes exclues. Ces conversions reproduisent la courbe du binaire, sans étalonnage individuel de la carte. Elles ne couvrent que les thermistances et ne remplacent pas les sondes I²C.
 
 | Adresse | Rôle probable | Indice |
 |---|---|---|
@@ -64,8 +71,15 @@ La 0.3.0 conserve des valeurs brutes sur 12 bits de 0 à 4 095. Elle élimine un
 | GPIO 12, attente et initialisation du bus | `0x400e19a6–0x400e19d9` |
 | Affectations des sondes à `0x44` et `0x45` | `0x400daad3–0x400dab04` |
 | Chemin intérieur alternatif | `0x400de510`, `0x400de810` |
-| Commande SHT3x et traitement de réponse | `0x400f2144–0x400f2179` |
+| Commande SHT3x et traitement de réponse | `0x400f2144–0x400f218a`, constante `0x2400` à `0x400d1c74` |
+| Délai de transaction de 50 ms | Initialisé à `0x400f14af–0x400f14c5`, passé au pilote d’écriture à `0x400f19f7–0x400f1a02` |
 | Thermistance GPIO 32 et entrée extérieure GPIO 35 | `0x400dae34–0x400dae46`, `0x400db13c–0x400db155` |
 | Horloge et PIC | `0x400f1cfa`, `0x400de81c–0x400de8b0` |
 
-Les deux sondes ont fourni des lectures SHT3x valides puis des réponses intermittentes. Pour isoler l’origine, relever séparément les erreurs de transmission, le nombre d’octets et les deux CRC, puis comparer les tensions, la cadence et la qualité du signal. La cause matérielle reste à établir.
+## Diagnostic depuis la 0.4.2
+
+Sur une centrale en 0.4.1, cinq relevés consécutifs ont donné `timeout` aux deux adresses à 50 et 100 kHz. Ce code est produit par Wire au moment d’envoyer la commande. Il est donc antérieur à la lecture des six octets et à leur contrôle CRC. Les sondes avaient fourni auparavant des relevés ponctuels valides. Une cause commune au bus reste à vérifier.
+
+La 0.4.2 reprend le délai de transaction de 50 ms. Elle conserve les champs `i2c.0x44` et `i2c.0x45` de `/api/mesures`. Les champs `sda_repos` et `scl_repos` donnent les niveaux logiques échantillonnés avant les transactions. La valeur `-1` indique un bus non initialisé. Le détail par adresse précise la commande, la phase atteinte, le code rendu par Wire à l’écriture et le nombre d’octets reçus. Deux lignes hautes au repos laissent ouverte la possibilité d’un problème qui survient uniquement pendant la transmission.
+
+Depuis la 0.4.3, `/api/mesures`, `/mesures` et `/mesure` renvoient le même JSON. La section `i2c` contient le numéro et l’horodatage du dernier échantillonnage, sa durée, les niveaux au repos et les étapes de chaque tentative. Les temps sont mesurés en millisecondes depuis le démarrage ou sous forme de durée. Pour chaque commande, le journal indique le résultat de l’écriture, sa durée, la durée de lecture, le nombre d’octets reçus et le résultat des deux CRC. Pour un CRC, `-1` indique l’absence de contrôle, `0` un échec et `1` une réussite.
