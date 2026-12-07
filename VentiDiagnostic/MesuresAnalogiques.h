@@ -14,6 +14,13 @@
 static constexpr double mainDividerRatio = VENTI_MAIN_DIVIDER_RATIO;
 static_assert(mainDividerRatio == 0.0 || mainDividerRatio >= 1.0, "Main supply divider ratio");
 
+static double mainSupplyVoltage(unsigned raw, unsigned senseMv) {
+    if (!raw || raw >= 4095) return NAN;
+    if (mainDividerRatio > 0) return senseMv ? senseMv * mainDividerRatio / 1000.0 : NAN;
+    // Interpret Boisurel's V field as centivolts until the divider is measured.
+    return raw / 100.0;
+}
+
 #ifndef VENTI_12V_DIVIDER_RATIO
 #define VENTI_12V_DIVIDER_RATIO 0.0
 #endif

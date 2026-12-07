@@ -5,12 +5,14 @@
 #include <esp_app_format.h>
 #include <esp_http_server.h>
 #include <esp_ota_ops.h>
+#include <esp_system.h>
 #include <esp_timer.h>
 #include "AccesWifi.local.h"
 #include "Retour.h"
 #include "Centrale.h"
 #include "Capteurs.h"
 #include "MesuresAnalogiques.h"
+#include "SondeRadio.h"
 
 struct LocalActionRejection {
     const char *reason;
@@ -18,7 +20,7 @@ struct LocalActionRejection {
 };
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.10"
+#define VENTI_VERSION "0.4.19"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -33,6 +35,7 @@ constexpr esp_chip_id_t targetChip = ESP_CHIP_ID_ESP32;
 
 static esp_timer_handle_t restartTimer;
 static std::atomic<bool> restartScheduled{false};
+static char otaBootId[9];
 static bool otaRoutesReady;
 static int64_t receiveDeadline;
 static int64_t verifiedUntil;
@@ -102,6 +105,7 @@ static esp_err_t sendText(httpd_req_t *request, const char *status, const char *
 }
 
 static esp_err_t sendHtml(httpd_req_t *request, const char *body) {
+    httpd_resp_set_hdr(request, "X-Venti-Boot", otaBootId);
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "text/html; charset=utf-8");
     return httpd_resp_sendstr(request, body);
@@ -190,8 +194,18 @@ static esp_err_t lowSupply(httpd_req_t *request) {
     return sendText(request, "503 Service Unavailable", "Alimentation insuffisante. Écriture suspendue. Vérifie GPIO 25 et ADC 33.");
 }
 
+static esp_err_t updateStatus(httpd_req_t *request) {
+    char json[112];
+    snprintf(json, sizeof(json), "{\"demarrage\":\"%s\",\"version\":\"%s\",\"redemarrage\":%s}",
+             otaBootId, VENTI_VERSION, restartScheduled ? "true" : "false");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_type(request, "application/json");
+    return httpd_resp_sendstr(request, json);
+}
+
 static esp_err_t queueRestart(httpd_req_t *request) {
     restartScheduled = true;
+    httpd_resp_set_hdr(request, "X-Venti-Boot", otaBootId);
     const auto result = sendText(request, "200 OK", "Image sélectionnée. Reconnecte-toi au Wi-Fi après le redémarrage.");
     if (esp_timer_start_once(restartTimer, 1500000) != ESP_OK) {
         delay(1500);
@@ -380,8 +394,35 @@ static esp_err_t uploadFirmware(httpd_req_t *request) {
 }
 
 #include "Distribution.h"
+#include "Historique.h"
+#include "ProbeClient.h"
 
 static esp_err_t measures(httpd_req_t *request) {
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_type(request, "application/json");
+#if CONFIG_IDF_TARGET_ESP32
+    const LocalHistoryPoint climate = readLocalClimate();
+    char inside[12], humidityInside[12], outside[12], humidityOutside[12], panel[12], rpm[12] = "null";
+    formatHistoryValue(inside, sizeof(inside), climate.inside);
+    formatHistoryValue(humidityInside, sizeof(humidityInside), climate.humidityInside);
+    formatHistoryValue(outside, sizeof(outside), climate.intake);
+    formatHistoryValue(humidityOutside, sizeof(humidityOutside), climate.humidityIntake);
+    formatHistoryValue(panel, sizeof(panel), climate.panel);
+    const int speed = fanRpm.load();
+    if (speed >= 0) snprintf(rpm, sizeof(rpm), "%d", speed);
+    char json[340];
+    snprintf(json, sizeof(json), "{\"interieur\":{\"temperature_C\":%s,\"humidite_pct\":%s},"
+             "\"exterieur\":{\"temperature_C\":%s,\"humidite_pct\":%s},\"thermistance\":{\"temperature_C\":%s},"
+             "\"ventilateur_tr_min\":%s,\"mode\":\"%s\"}",
+             inside, humidityInside, outside, humidityOutside, panel, rpm, regulationStatus().mode);
+    return httpd_resp_sendstr(request, json);
+#else
+    return httpd_resp_sendstr(request, "{\"interieur\":null,\"exterieur\":null,\"thermistance\":null,"
+                           "\"ventilateur_tr_min\":null,\"mode\":\"indisponible\"}");
+#endif
+}
+
+static esp_err_t detailedMeasures(httpd_req_t *request) {
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "application/json");
 #if CONFIG_IDF_TARGET_ESP32
@@ -398,15 +439,13 @@ static esp_err_t measures(httpd_req_t *request) {
     const int releasedSda = lastReleasedSda, releasedScl = lastReleasedScl;
     const uint32_t frequency = lastFrequency, configuredFrequency = lastConfiguredFrequency;
     const bool busInitialized = lastBusInitialized;
-    strcpy(inside, lastInside);
-    strcpy(intake, lastIntake);
+    const SensorValues insideMeasurement = lastInside, intakeMeasurement = lastIntake;
     portEXIT_CRITICAL(&sampleLock);
     const unsigned long now = millis();
     const unsigned long age = measured ? now - measured : 0;
-    if (!measured || age > 45000UL) {
-        strcpy(inside, "null");
-        strcpy(intake, "null");
-    }
+    const bool freshI2c = measured && age <= sensorStaleMs;
+    formatSensor(inside, sizeof(inside), freshI2c ? insideMeasurement : SensorValues{});
+    formatSensor(intake, sizeof(intake), freshI2c ? intakeMeasurement : SensorValues{});
     const bool waiting = sensorTaskStarted && !measured && now - sensorPowerOn < 15000UL;
     const unsigned panel = readingAdc(32), outside = readingAdc(35);
     const unsigned supply = readingAdc(33), rail = readingAdc(34);
@@ -424,9 +463,7 @@ static esp_err_t measures(httpd_req_t *request) {
     const double exterior = thermistorCelsius(outside, -25.0, 60.0);
     formatAnalogNumber(outsideC, sizeof(outsideC), exterior);
     if (std::isfinite(exterior)) snprintf(roof, sizeof(roof), "{\"temperature_C\":%s}", outsideC);
-    const double mainVolts = supply && supply < 4095 && supplySenseMv && mainDividerRatio
-        ? supplySenseMv * mainDividerRatio / 1000.0 : NAN;
-    formatAnalogNumber(supplyV, sizeof(supplyV), mainVolts);
+    formatAnalogNumber(supplyV, sizeof(supplyV), mainSupplyVoltage(supply, supplySenseMv));
     formatAnalogNumber(railV, sizeof(railV), railVoltage(rail, railSenseMv));
     const int length = snprintf(json, sizeof(json),
              "{\"interieur\":%s,\"air_entrant\":%s,\"exterieur\":%s,\"lecture_en_cours\":%s,"
@@ -471,6 +508,15 @@ static esp_err_t measures(httpd_req_t *request) {
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
         httpd_resp_sendstr_chunk(request, "},\"journal_moteur\":") != ESP_OK) return ESP_FAIL;
     formatMotorLog(json, sizeof(json));
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, ",\"radio\":") != ESP_OK) return ESP_FAIL;
+    formatRadioStatus(json, sizeof(json));
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, ",\"probe\":") != ESP_OK) return ESP_FAIL;
+    formatProbeStatus(json, sizeof(json));
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, ",\"regulation\":") != ESP_OK) return ESP_FAIL;
+    formatRegulation(json, sizeof(json));
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
         httpd_resp_sendstr_chunk(request, "}") != ESP_OK) return ESP_FAIL;
     return httpd_resp_send_chunk(request, nullptr, 0);
@@ -524,6 +570,9 @@ void setup() {
     analogSetAttenuation(ADC_11db);
     tachometerReady = startTachometer();
     prepareMotorTest();
+    readRadioName();
+    loadProbeSettings();
+    loadTemperatureTarget();
 #endif
 
     WiFi.persistent(false);
@@ -534,6 +583,12 @@ void setup() {
 #else
     if (!WiFi.mode(WIFI_AP) || !WiFi.softAP(networkName, VENTI_ACCESS_KEY, 6, false, 2)) return;
 #endif
+#if CONFIG_IDF_TARGET_ESP32
+    configTzTime("UTC0", "pool.ntp.org");
+    if (xTaskCreate(probeWorker, "venti-probe", 6144, nullptr, 1, &probeTask) != pdPASS)
+        probeState.status = "memoire";
+#endif
+    snprintf(otaBootId, sizeof(otaBootId), "%08lx", static_cast<unsigned long>(esp_random()));
     const esp_timer_create_args_t timerConfig = {
         .callback = [](void *) { ESP.restart(); },
         .name = "venti-restart",
@@ -545,10 +600,20 @@ void setup() {
         {"/mesures", HTTP_GET, measures, nullptr},
         {"/mesure", HTTP_GET, measures, nullptr},
         {"/api/mesures", HTTP_GET, measures, nullptr},
+        {"/api/mesures/details", HTTP_GET, detailedMeasures, nullptr},
         {"/reboot", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/reboot", rebootPage); }, nullptr},
         {"/reboot", HTTP_POST, rebootDevice, nullptr},
+#if CONFIG_IDF_TARGET_ESP32
+        {"/reglages/probe", HTTP_POST, saveProbeSettings, nullptr},
+        {"/reglages/consigne", HTTP_POST, saveTemperatureTarget, nullptr},
+        {"/api/probe/series", HTTP_GET, probeSeriesStatus, nullptr},
+        {"/historique", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/historique", historyPage); }, nullptr},
+        {"/api/historique/venti", HTTP_GET, localHistoryResponse, nullptr},
+        {"/api/historique/probe", HTTP_GET, probeHistoryResponse, nullptr},
+#endif
         {"/moteur", HTTP_POST, manualMotor, nullptr},
         {"/partitions", HTTP_GET, partitions, nullptr},
+        {"/api/update/status", HTTP_GET, updateStatus, nullptr},
         {"/update", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/update", installPage); }, nullptr},
         {"/update", HTTP_POST, uploadFirmware, nullptr},
         {"/update/check", HTTP_POST, githubUpdate, nullptr},
@@ -577,6 +642,7 @@ void setup() {
     acceptBootWhenReady();
 #if CONFIG_IDF_TARGET_ESP32
     sensorTaskStarted = xTaskCreate(sensorWorker, "venti-i2c", 4096, nullptr, 1, nullptr) == pdPASS;
+    startRadioReceiver();
 #endif
 #if CONFIG_IDF_TARGET_ESP32S3
     Serial.println("VentiDiagnostic prêt. Commande USB i pour afficher l’adresse IPv4.");
@@ -632,6 +698,10 @@ static void benchRequest(char command, size_t imageLength) {
 
 void loop() {
     acceptBootWhenReady();
+#if CONFIG_IDF_TARGET_ESP32
+    pollRadioReceiver();
+    sampleLocalHistory();
+#endif
 #if VENTI_DHCP
     static unsigned long lastRetry = 0;
     if (WiFi.status() != WL_CONNECTED && millis() - lastRetry >= 20000UL) {

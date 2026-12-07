@@ -29,6 +29,10 @@ Pour passer à la 0.4.7, ouvre `/update` à l’adresse IP de la centrale. Ensui
 
 Le paquet `.vcu` est destiné au bouton GitHub. Il ne se charge jamais directement dans le formulaire manuel. Seules les cartes compilées avec la même clé de distribution peuvent l’utiliser. Pour une autre installation, configurer son propre dépôt dans `Interface.h`, compiler une première image avec ses propres réglages puis publier ses paquets sous sa propre clé.
 
+## Suivre l’installation
+
+Depuis la 0.4.16, le navigateur mesure les octets téléchargés et envoyés. La centrale écrit les blocs pendant leur réception, puis valide l’image avant de sélectionner la nouvelle application. La barre représente le transfert et passe à un état d’attente pendant la finalisation et le redémarrage. `GET /api/update/status` donne l’identifiant du démarrage, la version active et l’état de redémarrage. Le navigateur vérifie également que l’API de mesures de VentiDiagnostic répond avant d’ouvrir l’accueil. Avec Boisurel ou une version plus ancienne, il vérifie la page d’accueil.
+
 ## Préparer la distribution
 
 Le script `VentiDiagnostic/Distribuer.py` utilise Python et le module `cryptography`. Depuis la racine du projet, après compilation locale de la 0.4.1, exécuter la commande suivante.
@@ -45,6 +49,6 @@ Le format VNT1 commence par 20 octets. Les quatre premiers codent la chaîne ASC
 
 Le curseur indique un rapport cyclique PWM. Il est limité ici à 15–50 % pour les premiers essais. **Déplacer le curseur démarre l’essai sans autre validation.** Après un redémarrage, le moteur reste au repos. Chaque nouvelle valeur acceptée relance un délai de 30 secondes sur la carte. Les messages réguliers à consigne identique ne prolongent pas ce délai. La page indique le régime en tr/min et le temps restant (`reste_essai_s` dans le JSON). Le bouton « Arrêter » permet d’interrompre l’essai. La carte demande aussi l’arrêt après 6 secondes sans contact avec la page. La perte du signal de vitesse, une entrée 25 inactive ou une tension hors plage entraînent une demande d’arrêt. L’essai bloque le redémarrage et les écritures OTA. Les limites de temps et la plage du curseur sont des choix du prototype, sans qualification sur le moteur réel.
 
-Les lectures I²C sont séparées du serveur web et normalement espacées d’environ 15 secondes. Le champ `i2c` de `/api/mesures` expose la fréquence, l’âge en millisecondes et le résultat du dernier essai par adresse. Une valeur `null` indique une lecture indisponible. Voir le [protocole de test des sondes](capteurs.md#protocole-de-test-depuis-la-0410) pour le détail des adressages, des fréquences et du brochage testés.
+Les lectures I²C sont séparées du serveur web et normalement espacées d’environ 15 secondes. Le champ `i2c` de `/api/mesures/details` expose la fréquence, l’âge en millisecondes et le résultat du dernier essai par adresse. Une valeur `null` indique une lecture indisponible. Voir le [protocole de test des sondes](capteurs.md#protocole-de-test-depuis-la-0410) pour le détail des adressages, des fréquences et du brochage testés.
 
 Les vérifications de cette version portent sur la compilation ESP32, le contrôle de l’image, la simulation des requêtes du bouton dans le navigateur et le déchiffrement sur PC. Les essais de cette version sur la carte réelle, les niveaux électriques en charge et la mise à jour depuis GitHub sur le matériel restent à réaliser.

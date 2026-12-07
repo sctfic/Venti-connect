@@ -26,6 +26,7 @@ static constexpr SensorBusProfile sensorProfiles[] = {
 };
 static constexpr size_t sensorProfileCount = sizeof(sensorProfiles) / sizeof(sensorProfiles[0]);
 static constexpr uint16_t sensorTimeoutMs = 50;
+static constexpr unsigned long sensorStaleMs = 45000UL;
 
 static void readReleasedBus(const SensorBusProfile &profile, int &sda, int &scl) {
     gpio_config_t lines = {};
@@ -174,12 +175,17 @@ static bool readSensor(uint8_t address, const uint8_t *command, size_t count,
     return true;
 }
 
-static void formatSensor(char *text, size_t capacity, uint8_t address,
-                         SensorState &sensor, SensorDiagnostic &diagnostic, const char *busError) {
-    strcpy(text, "null");
+struct SensorValues {
+    float temperature = NAN;
+    float humidity = NAN;
+    SensorFamily family = SensorFamily::Unknown;
+};
+
+static SensorValues measureSensor(uint8_t address, SensorState &sensor,
+                                  SensorDiagnostic &diagnostic, const char *busError) {
     if (busError) {
         diagnostic.attempts[0].status = busError;
-        return;
+        return {};
     }
     constexpr uint8_t measureSht4[] = {0xfd};
     constexpr uint8_t measureSht3[] = {0x24, 0x00};
@@ -189,35 +195,47 @@ static void formatSensor(char *text, size_t capacity, uint8_t address,
         sensor.init.probeCode = writeSensorCommand(address);
         if (sensor.init.probeCode) {
             diagnostic.attempts[0].status = sensorWriteStatus(sensor.init.probeCode);
-            return;
+            return {};
         }
         if (initializeSht3(address, sensor.init)) sensor.family = SensorFamily::Sht3;
         else if (sensor.init.resetCode == 5 || sensor.init.statusCode == 5) {
             diagnostic.attempts[0].status = "timeout";
-            return;
+            return {};
         }
     }
     uint8_t reply[6];
     const bool sht4 = sensor.family != SensorFamily::Sht3;
     if (sht4) {
-        if (!readSensor(address, measureSht4, sizeof(measureSht4), reply, diagnostic.attempts[diagnostic.count++])) return;
+        if (!readSensor(address, measureSht4, sizeof(measureSht4), reply, diagnostic.attempts[diagnostic.count++])) return {};
         sensor.family = SensorFamily::Sht4;
     } else if (!readSensor(address, measureSht3, sizeof(measureSht3), reply, diagnostic.attempts[diagnostic.count++])) {
         if (diagnostic.last().writeCode ||
-            !readSensor(address, measureSht3Stretch, sizeof(measureSht3Stretch), reply, diagnostic.attempts[diagnostic.count++])) return;
+            !readSensor(address, measureSht3Stretch, sizeof(measureSht3Stretch), reply, diagnostic.attempts[diagnostic.count++])) return {};
     }
     const float rawTemperature = (reply[0] << 8) | reply[1];
     const float rawHumidity = (reply[3] << 8) | reply[4];
     const float temperature = -45.0f + 175.0f * rawTemperature / 65535.0f;
     const float humidity = sht4 ? -6.0f + 125.0f * rawHumidity / 65535.0f
                                : 100.0f * rawHumidity / 65535.0f;
+    SensorValues sample;
+    sample.temperature = temperature;
+    sample.humidity = constrain(humidity, 0.0f, 100.0f);
+    sample.family = sensor.family;
+    return sample;
+}
+
+static void formatSensor(char *text, size_t capacity, const SensorValues &sample) {
+    if (sample.family == SensorFamily::Unknown) {
+        strcpy(text, "null");
+        return;
+    }
     snprintf(text, capacity, "{\"temperature_C\":%.2f,\"humidite_pct\":%.2f,\"famille\":\"%s\"}",
-             temperature, constrain(humidity, 0.0f, 100.0f), sht4 ? "SHT4x" : "SHT3x");
+             sample.temperature, sample.humidity, sample.family == SensorFamily::Sht4 ? "SHT4x" : "SHT3x");
 }
 
 // The sensor task owns Wire. A stalled I2C peripheral must never block OTA.
 static portMUX_TYPE sampleLock = portMUX_INITIALIZER_UNLOCKED;
-static char lastInside[96] = "null", lastIntake[96] = "null";
+static SensorValues lastInside, lastIntake;
 static SensorDiagnostic last44, last45;
 static SensorInitialization lastInit44, lastInit45;
 static SensorBusRun lastBusRuns[sensorProfileCount];
@@ -257,7 +275,6 @@ static void sensorWorker(void *) {
                 configuredFrequency = Wire.getClock();
             }
         }
-        char inside[96], intake[96];
         if (sensorsReady) {
             run.sda = gpio_get_level(profile.sda);
             run.scl = gpio_get_level(profile.scl);
@@ -265,10 +282,10 @@ static void sensorWorker(void *) {
         const char *busError = run.scl == 0 ? "scl_bas" : run.sda == 0 ? "sda_bas" :
                                !sensorsReady ? "initialisation" : nullptr;
         SensorDiagnostic result44, result45;
-        formatSensor(inside, sizeof(inside), 0x44, insideSensor, result44, busError);
-        formatSensor(intake, sizeof(intake), 0x45, intakeSensor, result45, busError);
+        const auto inside = measureSensor(0x44, insideSensor, result44, busError);
+        const auto intake = measureSensor(0x45, intakeSensor, result45, busError);
         const unsigned long measured = millis();
-        const bool insideValid = inside[0] != 'n', intakeValid = intake[0] != 'n';
+        const bool insideValid = inside.family != SensorFamily::Unknown, intakeValid = intake.family != SensorFamily::Unknown;
         run.status44 = result44.last().status;
         run.status45 = result45.last().status;
         run.ack44 = insideSensor.init.probeCode;
@@ -276,8 +293,8 @@ static void sensorWorker(void *) {
         run.read44 |= insideValid;
         run.read45 |= intakeValid;
         portENTER_CRITICAL(&sampleLock);
-        strcpy(lastInside, inside);
-        strcpy(lastIntake, intake);
+        lastInside = inside;
+        lastIntake = intake;
         lastSampleTime = measured;
         ++sampleSequence;
         lastSampleDuration = measured - sampleStarted;

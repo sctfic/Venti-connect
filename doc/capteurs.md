@@ -1,6 +1,6 @@
 # Capteurs et bus I²C
 
-[Schéma et GPIO](README.md) · [Ventilateur et tension](ventilateur.md)
+[Schéma et GPIO](README.md) · [Ventilateur et tension](ventilateur.md) · [Comparaison des firmwares Boisurel](comparaison-boisurel.md)
 
 ## Où sont les capteurs ?
 
@@ -8,8 +8,8 @@
 |---|---|---|
 | Intérieur de l’habitation, sonde filaire à environ 10 m | I²C `0x44` | Réponse SHT3x observée. La référence exacte reste inconnue. Le logiciel d’origine prévoit aussi une branche SHT4x. |
 | Près du ventilateur, dans l’air entrant | I²C `0x45` | Réponse SHT3x observée. Cette mesure représente l’air au niveau du moteur, pas la température du bobinage. |
-| Panneau ou circuit d’air | ADC1, GPIO 32 | Thermistance associée à `TempThermi` et `TV` dans le logiciel d’origine. |
-| Extérieur, au bout d’un câble d’environ 1,5 m | ADC1, GPIO 35 | Thermistance extérieure optionnelle. L’affectation de la prise et le point de mesure sous les tuiles restent à contrôler. |
+| Panneau, sous les tuiles | ADC1, GPIO 32 | Thermistance associée à `TempThermi` et `TV` dans le logiciel d’origine. Elle alimente la tuile « Sous les tuiles » depuis la 0.4.14. |
+| Extérieur, au bout d’un câble d’environ 1,5 m | ADC1, GPIO 35 | Thermistance extérieure optionnelle. L’affectation de la prise reste à contrôler. |
 | Sonde intérieure sans fil | Voie radio distincte | Le logiciel constructeur contient un chemin Bluetooth Low Energy. Aucun relevé radio validé dans cette version. |
 
 Les adresses I²C sont exprimées sur **7 bits**. Avec Arduino Wire, passer directement `0x44` ou `0x45`. Boisurel utilise un seul bus `Wire`, avec SDA sur GPIO 21 et SCL sur GPIO 22. Le démarrage met GPIO 12 en sortie au niveau bas, attend 3 000 ms, puis appelle l’équivalent de `Wire.begin(21, 22, 0)`. Le pilote choisit alors sa fréquence par défaut de 100 kHz. L’objet Wire initialise son délai de transaction à 50 ms.
@@ -100,4 +100,4 @@ Depuis la 0.4.6, `sda_avant_wire` et `scl_avant_wire` donnent les derniers nivea
 2. À chaque nouveau profil, le diagnostic mesure les lignes avec les sorties relâchées. Si SDA est basse et SCL haute, il tente une seule récupération par profil au cours du démarrage, avec au plus neuf impulsions en drain ouvert, puis mesure à nouveau. Quand SCL reste basse, aucune impulsion n’est possible et le profil s’arrête avant l’envoi de l’adresse. [Spécification I²C de NXP, § 3.1.16](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)
 3. Le diagnostic commence avec SDA 21 et SCL 22 à 100 kHz. Après deux cycles consécutifs où les deux sondes sont indisponibles, il essaie le même brochage à 50 kHz, puis SDA 22 et SCL 21 à 100 et 50 kHz. Une lecture valide suffit à conserver le profil et à poursuivre les essais sur l’autre adresse. Sensirion prévoit `0x44` avec `ADDR` bas et `0x45` avec `ADDR` haut. [Fiche Sensirion SHT3x-DIS](https://sensirion.com/media/documents/213E6A3B/63A5A569/Datasheet_SHT3x_DIS.pdf)
 4. Pour chaque adresse le diagnostic vérifie d’abord l’acquittement avec une écriture sans données, puis tente le reset et le registre d’état SHT3x. `i2c.initialisation_sht` donne les codes et le nombre d’octets du statut. Pour `code_adresse`, `0` indique un acquittement, `2` un refus, `5` un délai dépassé et `-1` un essai non lancé. Le champ `i2c.detail` décrit ensuite les commandes de mesure et leurs CRC.
-5. Attendre la fin du balayage si les deux sondes restent silencieuses, puis lire `i2c.profils` dans `/api/mesures`. Chaque profil conserve les niveaux avant et après récupération, le nombre d’impulsions et le dernier résultat par adresse. `lu_44` et `lu_45` indiquent qu’une lecture avec CRC valide a réussi au moins une fois avec ce profil. Si une seule adresse acquitte, isoler les sondes une par une hors tension permet de vérifier si elles partagent par erreur la même adresse. Si la même broche physique reste basse dans les deux affectations, le relevé situe la ligne à contrôler sans localiser le composant en cause.
+5. Attendre la fin du balayage si les deux sondes restent silencieuses, puis lire `i2c.profils` dans `/api/mesures/details` à partir de la 0.4.19. Chaque profil conserve les niveaux avant et après récupération, le nombre d’impulsions et le dernier résultat par adresse. `lu_44` et `lu_45` indiquent qu’une lecture avec CRC valide a réussi au moins une fois avec ce profil. Si une seule adresse acquitte, isoler les sondes une par une hors tension permet de vérifier si elles partagent par erreur la même adresse. Si la même broche physique reste basse dans les deux affectations, le relevé situe la ligne à contrôler sans localiser le composant en cause.

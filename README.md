@@ -9,6 +9,46 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.4.19
+
+La page `/historique` aligne sur 72 h les séries météo de Probe et celles de la centrale. La centrale enregistre en mémoire les températures, les humidités disponibles et le régime maximal mesuré par tranche de cinq minutes. Son historique commence à l’installation et repart à zéro au redémarrage. Le graphique Probe utilise le dernier appel groupé et permet d’ouvrir les graphiques de la station.
+
+La consigne intérieure se règle dans « Mode saisonnier » et reste enregistrée après redémarrage. La moyenne extérieure de Probe sur 72 h donne le mode rafraîchissement si elle est supérieure à la consigne, chauffage si elle est inférieure et équilibre si elles sont égales au centième de degré. Le calcul du mode requiert au moins une mesure extérieure dans chacune des trois tranches de 24 h. Le moteur reste piloté par l’essai manuel dans cette version.
+
+`/api/mesures` contient uniquement la température et l’humidité intérieures et extérieures, la température de la thermistance sous les tuiles, le régime moteur instantané et le mode calculé. La sonde radio intérieure récente a priorité sur la sonde filaire, et les mesures extérieures viennent de la sonde d’air entrant côté moteur. Un relevé indisponible vaut `null`. L’ancien JSON complet, enrichi de l’objet `regulation`, est disponible sur `/api/mesures/details`.
+
+## Version 0.4.18
+
+La centrale interroge `Raws` sur la station Probe avec un seul appel groupé de −72 h à +24 h, au plus une fois toutes les cinq minutes. Elle vérifie les températures sur 72 h d’historique, les humidités et la pluie sur 24 h d’historique, et les six mesures sur 24 h de prévisions. L’irradiance est prise uniquement sur la partie future. La fenêtre s’appuie sur l’heure UTC synchronisée ou sur l’heure du dernier relevé de la station en attendant la synchronisation. Les séries sont libérées après lecture. Le lien « Suivi des séries Probe » affiche l’état de la dernière requête et le nombre de points dans chaque fenêtre. `/api/mesures` continue d’exposer le relevé actuel. Les séries sont disponibles pour une future logique de commande du moteur.
+
+## Version 0.4.17
+
+L’objet `probe` du JSON global `/api/mesures` contient les températures intérieure et extérieure en °C, les humidités intérieure et extérieure en %, l’irradiance en W/m² et le cumul quotidien de pluie en mm. Les mesures manquantes valent `null`. Les anciens champs `temperature_C` et `humidite_pct` portent toujours les mesures extérieures. La console du navigateur affiche les six champs à chaque nouveau relevé reçu par la centrale.
+
+## Version 0.4.16
+
+La page `/update` affiche l’envoi mesuré du fichier, la vérification par la centrale, puis le redémarrage. Le téléchargement GitHub affiche aussi un pourcentage quand la taille est connue. Dès que la nouvelle session répond et que la version attendue est confirmée, le navigateur revient à l’accueil.
+
+## Version 0.4.15
+
+L’alimentation principale utilise par défaut la lecture du GPIO 33 divisée par 100. La rubrique GPIO 33 conserve la valeur brute et la tension mesurée à la broche. Pour tester la cadence de la sonde sans fil, le firmware publie maintenant le retour d’état Boisurel sur la caractéristique Bluetooth `0x2A38`. L’objet `radio` de `/api/mesures` indique combien de notifications la pile a envoyées et combien d’essais ont eu lieu sans abonné.
+
+## Version 0.4.14
+
+La tuile « Sous les tuiles » affiche la thermistance du panneau lue sur le GPIO 32. La mesure du rail moteur porte le libellé « Tension d’alim moteur ». Pour la météo, la centrale essaie `probe.lan` au premier démarrage sans configuration Probe enregistrée. Un réglage sauvegardé, y compris un nom vide pour désactiver la collecte, est repris au démarrage.
+
+## Version 0.4.13
+
+La rubrique « Météo Probe » permet d’enregistrer le nom DNS du serveur, avec un port HTTP facultatif. Si le serveur expose une seule station, la centrale la détecte automatiquement. Pour plusieurs stations, renseigne l’identifiant voulu. Le firmware interroge `GET /api/station/<id>/current-conditions` toutes les minutes et affiche la température et l’humidité extérieures, également disponibles dans l’objet `probe` de `/api/mesures`. La température Probe exprimée en kelvins est convertie en degrés Celsius. Vider le champ du serveur et enregistrer désactive cette lecture.
+
+## Version 0.4.12
+
+Nouvelle compilation du récepteur radio de la 0.4.11 pour installation manuelle sur l’ESP32 natif.
+
+## Version 0.4.11
+
+L’ESP32 natif peut recevoir les mesures de la sonde intérieure sans fil par Bluetooth Low Energy. Le récepteur n’exige pas d’appairage. La rubrique « Sonde intérieure sans fil » affiche la température, l’humidité, la lecture brute de la pile, l’âge du relevé et le nombre de trames valides. L’objet `radio` de `/api/mesures` indique aussi l’état du Bluetooth, les connexions, les trames rejetées ou perdues et les événements d’authentification observés. La lecture intérieure filaire reste disponible à `0x44`. [Protocole vérifié dans Boisurel](doc/comparaison-boisurel.md#réception-de-la-sonde-intérieure-radio-dans-le-260311)
+
 ## Version 0.4.10
 
 Le diagnostic SHT31 teste `0x44` et `0x45`, initialise chaque sonde qui répond et montre le résultat de chaque étape. Il compare le brochage d’origine et la permutation de SDA/SCL à 100 et 50 kHz si les deux sondes restent indisponibles. Voir le [protocole de test](doc/capteurs.md#protocole-de-test-depuis-la-0410). Le rail 12 V est lu en centièmes de volt tant que son rapport de pont n’est pas renseigné.
@@ -54,7 +94,9 @@ L’accueil affiche les températures, l’humidité, le régime et les mesures 
 | Chemin | Utilisation |
 |---|---|
 | `/` | Tableau de bord et essai moteur |
-| `/api/mesures` et `/mesures` | Mesures JSON et état du bus I²C |
+| `/api/mesures`, `/mesures` et `/mesure` | Mesures instantanées et mode |
+| `/api/mesures/details` | Diagnostic complet, dont les objets `i2c`, `radio`, `probe` et `regulation` |
+| `/historique` | Graphiques Probe et Venti’Connect sur 72 h |
 | `/update` | Envoi d’un fichier local ou téléchargement depuis GitHub |
 | `/firmware` et `/partitions` | Récupération et état de la mémoire |
 | `/reboot` | Page de redémarrage en GET, redémarrage effectif en POST |

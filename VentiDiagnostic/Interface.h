@@ -57,18 +57,38 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <circle cx="219" cy="97" r="14" fill="#f6d1af"/><circle cx="331" cy="106" r="14" fill="#a1dfd0"/><circle cx="326" cy="199" r="14" fill="#cae4fb"/>
 <g text-anchor="middle" fill="#193f43" font-size="15" font-weight="700"><text x="219" y="102">1</text><text x="331" y="111">2</text><text x="326" y="204">3</text></g></svg></section>
 <section class="cards">
-<article class="box"><h2><span class="point roof">1</span>Sous les tuiles</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Sonde extérieure</p></article>
+<article class="box"><h2><span class="point roof">1</span>Sous les tuiles</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Thermistance du panneau</p></article>
 <article class="box"><h2><span class="point inlet">2</span>Air au moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
 <article class="box"><h2><span class="point inside">3</span>Intérieur · filaire</h2><p class="num"><b id="home">—</b> <span>°C</span></p><p class="note" id="homeNote">Air de la maison</p></article>
 </section>
+<section class="box details" id="radioPanel" hidden><div class="line"><h2>Sonde intérieure sans fil</h2><small id="radioStatus" role="status">Démarrage du Bluetooth…</small></div>
+<dl><div><dt>Température</dt><dd id="radioTemperature">—</dd></div><div><dt>Humidité</dt><dd id="radioHumidity">—</dd></div>
+<div><dt>Pile · valeur brute</dt><dd id="radioBattery">—</dd></div><div><dt>Dernière mesure</dt><dd id="radioAge">—</dd></div>
+<div><dt>Trames valides</dt><dd id="radioFrames">—</dd></div></dl></section>
+<section class="box details" id="probePanel" hidden><div class="line"><h2>Météo Probe</h2><small id="probeStatus" role="status">En attente…</small></div>
+<dl><div><dt>Température extérieure</dt><dd id="probeTemperature">—</dd></div><div><dt>Humidité extérieure</dt><dd id="probeHumidity">—</dd></div>
+<div><dt>Dernière mesure</dt><dd id="probeAge">—</dd></div></dl>
+<p class="note"><a href="/api/probe/series">Suivi des séries Probe</a></p>
+<form id="probeForm" class="details">
+<label for="probeHost">Nom DNS du serveur Probe</label><input id="probeHost" maxlength="95" placeholder="probe.lan" autocomplete="off" spellcheck="false">
+<label for="probeStation">Identifiant de station (facultatif)</label><input id="probeStation" maxlength="63" placeholder="Automatique si une seule station" autocomplete="off" spellcheck="false">
+<div class="buttons"><button id="probeSave" type="submit">Enregistrer</button><p class="note" id="probeMessage" role="status"></p></div>
+</form></section>
+<section class="box details" id="regulationPanel" hidden>
+<div class="line"><h2>Mode saisonnier</h2><a href="/historique">Graphiques sur 72 h</a></div>
+<dl><div><dt>Mode calculé</dt><dd id="seasonMode">—</dd></div>
+<div><dt>Moyenne extérieure sur 72 h</dt><dd id="seasonMean">—</dd></div></dl>
+<form id="targetForm"><label for="temperatureTarget">Température intérieure souhaitée (°C)</label>
+<input id="temperatureTarget" type="number" min="0" max="50" step="0.1" required style="max-width:210px">
+<div class="buttons"><button id="targetSave" type="submit">Enregistrer</button><p class="note" id="targetMessage" role="status"></p></div></form></section>
 <section class="box test"><div class="line"><h2>Essai manuel du moteur</h2><strong id="testRpm">— tr/min</strong><output id="target" for="slider">20 %</output></div>
 <label for="slider">Consigne PWM</label><input type="range" id="slider" min="15" max="50" value="20" step="1" disabled>
 <p class="note">Bouger le curseur démarre le moteur. Chaque nouvelle consigne relance le délai de 30 s. Garde cette page ouverte.</p>
 <div class="buttons"><strong id="remaining">Prêt</strong><button id="stop" type="button" disabled>Arrêter</button><p id="motorMsg" role="status">Vérification de la carte…</p></div></section>
 <section class="box details"><div class="line"><h2>Capteurs et alimentation</h2><small>Valeurs brutes et converties</small></div>
-<dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Mesure sur GPIO 33</dt><dd id="supplySense">—</dd></div><div><dt>Ligne 12 V</dt><dd><span id="aux">—</span><small id="auxRaw"></small></dd></div>
+<dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Mesure sur GPIO 33</dt><dd id="supplySense">—</dd></div><div><dt>Tension d’alim moteur</dt><dd><span id="aux">—</span><small id="auxRaw"></small></dd></div>
 <div><dt>Entrée GPIO 25</dt><dd id="input">—</dd></div><div><dt>Sous-tension détectée</dt><dd id="low">—</dd></div><div><dt>Commande moteur</dt><dd id="command">—</dd></div><div><dt>Consigne active</dt><dd id="duty">—</dd></div></dl></section>
-<footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">Mesures JSON</a><a href="/partitions">Mémoire</a><a href="/reboot">Redémarrer</a></nav></footer>
+<footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">Mesures JSON</a><a href="/api/mesures/details">Diagnostic JSON</a><a href="/partitions">Mémoire</a><a href="/reboot">Redémarrer</a></nav></footer>
 <noscript>Active JavaScript pour afficher les mesures ou ouvre la page Mesures JSON.</noscript>
 </main><script>
 const el=id=>document.getElementById(id), fmt=n=>Number.isFinite(n)?n.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1}):'—';
@@ -80,15 +100,103 @@ function rawAndConverted(id,raw,value,unit,fallback=''){
  const converted=Number.isFinite(value)?fmt(value)+' '+unit:fallback;
  el(id).textContent=[raw??'—',converted].filter(part=>part!=='').join(' · ');
 }
+function renderRadio(radio,live){
+ const panel=el('radioPanel');
+ if(radio)panel.hidden=false;
+ if(panel.hidden)return;
+ const labels={initialisation:'Démarrage du Bluetooth…',en_ecoute:'En écoute',connecte:'Appareil connecté',erreur:'Bluetooth indisponible'};
+ el('radioStatus').textContent=live?(labels[radio?.etat]??'État inconnu'):'Connexion interrompue';
+ el('radioTemperature').textContent=Number.isFinite(radio?.temperature_C)?fmt(radio.temperature_C)+' °C':'—';
+ el('radioHumidity').textContent=Number.isFinite(radio?.humidite_pct)?fmt(radio.humidite_pct)+' %':'—';
+ el('radioBattery').textContent=radio?.pile_brute??'—';
+ el('radioAge').textContent=Number.isFinite(radio?.age_ms)?'Il y a '+Math.floor(radio.age_ms/1000).toLocaleString('fr-FR')+' s':'—';
+ el('radioFrames').textContent=radio?.trames_valides??'—';
+}
+let probeSettingsLoaded=false;
+let lastProbeReception='';
+function renderProbe(probe,live){
+ const panel=el('probePanel');
+ if(probe){
+  panel.hidden=false;
+  if(!probeSettingsLoaded){
+   el('probeHost').value=probe.hote;
+   el('probeStation').value=probe.station_configuree;
+   probeSettingsLoaded=true;
+  }
+ }
+ if(panel.hidden)return;
+ const labels={desactive:'Non configuré',attente:'Connexion à Probe…',wifi:'Wi-Fi indisponible',connexion:'Serveur inaccessible',
+               http:'Erreur HTTP '+(probe?.http??''),reponse:'Réponse Probe invalide',taille:'Réponse trop volumineuse',
+               memoire:'Mémoire insuffisante',transfert:'Transfert interrompu',station_absente:'Aucune station disponible',
+               stations_multiples:'Plusieurs stations. Renseigne leur identifiant.',mesures_absentes:'Mesures météo indisponibles',
+               ok:probe?.station??'Connecté'};
+ el('probeStatus').textContent=live?(labels[probe?.etat]??'État inconnu'):'Connexion interrompue';
+ el('probeTemperature').textContent=Number.isFinite(probe?.temperature_C)?fmt(probe.temperature_C)+' °C':'—';
+ el('probeHumidity').textContent=Number.isFinite(probe?.humidite_pct)?fmt(probe.humidite_pct)+' %':'—';
+ el('probeAge').textContent=Number.isFinite(probe?.age_ms)?'Il y a '+Math.floor(probe.age_ms/1000).toLocaleString('fr-FR')+' s':'—';
+ if(live&&probe?.etat==='ok'&&Number.isFinite(probe.reception_ms)){
+  const reception=JSON.stringify([probe.hote,probe.station,probe.reception_ms]);
+  if(reception===lastProbeReception)return;
+  lastProbeReception=reception;
+  console.info('Météo Probe · '+probe.station,{
+   temperature_interieure_C:probe.temperature_interieure_C,temperature_exterieure_C:probe.temperature_exterieure_C,
+   humidite_interieure_pct:probe.humidite_interieure_pct,humidite_exterieure_pct:probe.humidite_exterieure_pct,
+   irradiance_W_m2:probe.irradiance_W_m2,pluie_jour_mm:probe.pluie_jour_mm
+  });
+ }
+}
+el('probeForm').onsubmit=async event=>{
+ event.preventDefault();
+ const save=el('probeSave'),message=el('probeMessage');
+ save.disabled=true;
+ try{
+  const host=el('probeHost').value.trim(),station=el('probeStation').value.trim();
+  const r=await fetch('/reglages/probe',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({host,station}),signal:AbortSignal.timeout(6000)});
+  message.textContent=await r.text();
+  if(r.ok)refresh();
+ }catch{message.textContent='Impossible de joindre la centrale.'}
+ finally{save.disabled=false}
+};
+const targetInput=el('temperatureTarget');
+let targetEdited=false;
+targetInput.oninput=()=>{targetEdited=true};
+function renderRegulation(regulation){
+ if(!regulation)return;
+ el('regulationPanel').hidden=false;
+ if(!targetEdited)targetInput.value=regulation.consigne_interieure_C??'';
+ const labels={chauffage:'Chauffage · hiver',rafraichissement:'Rafraîchissement · été',equilibre:'Équilibre',
+  sans_consigne:'Consigne à renseigner',indisponible:'Historique insuffisant ou indisponible'};
+ el('seasonMode').textContent=labels[regulation.mode]??'—';
+ const mean=regulation.moyenne_exterieure_72h_C;
+ el('seasonMean').textContent=Number.isFinite(mean)?mean.toLocaleString('fr-FR',{maximumFractionDigits:2})+' °C':'—';
+}
+el('targetForm').onsubmit=async event=>{
+ event.preventDefault();
+ const save=el('targetSave'), message=el('targetMessage'), target=targetInput.valueAsNumber;
+ if(!Number.isFinite(target))return;
+ save.disabled=true;
+ try{
+  const response=await fetch('/reglages/consigne',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({temperature_C:target}),signal:AbortSignal.timeout(6000)});
+  message.textContent=await response.text();
+  if(response.ok){targetEdited=false;refresh()}
+ }catch{message.textContent='Impossible de joindre la centrale.'}
+ finally{save.disabled=false}
+};
 function render(m,live){
+ renderRadio(m.radio,live);
+ renderProbe(m.probe,live);
+ renderRegulation(m.regulation);
  const raw=m.adc_brut_12_bits;
  const conversion=m.analogique;
  rawAndConverted('panel',raw?.thermistance_panneau,conversion?.panneau_C,'°C');
  rawAndConverted('outside',raw?.thermistance_exterieure,conversion?.exterieur_C,'°C',
                   raw?.thermistance_exterieure===0?'Sonde absente':'');
  const sense=conversion?.gpio33_mV;
- el('supply').textContent=Number.isFinite(conversion?.alimentation_V)?fmt(conversion.alimentation_V)+' V':
-                        Number.isFinite(raw?.alimentation_principale)?'Tension indisponible'+(conversion?.alimentation_etalonnage?'':' · pont diviseur à étalonner'):'—';
+ const supply=conversion?.alimentation_V;
+ el('supply').textContent=Number.isFinite(supply)?(conversion.alimentation_etalonnage?'':'≈ ')+
+  supply.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' V':'—';
  const supplyRaw=raw?.alimentation_principale;
  el('supplySense').textContent=Number.isFinite(supplyRaw)?
   supplyRaw+' points ADC'+(Number.isFinite(sense)&&sense>0?' · '+(sense/1000).toLocaleString('fr-FR',{maximumFractionDigits:3})+' V sur la broche':''):'—';
@@ -119,14 +227,15 @@ function render(m,live){
                            status==='nack'?'Aucun acquittement à cette adresse':missing;
  sensor('home',m.interieur,sensorStatus(m.i2c?.['0x44']));
  sensor('air',m.air_entrant,sensorStatus(m.i2c?.['0x45']));
- sensor('roof',m.exterieur,Number.isFinite(m.exterieur?.temperature_C)?'Sonde extérieure':missing);
+ const panelTemperature=conversion?.panneau_C;
+ sensor('roof',{temperature_C:panelTemperature},Number.isFinite(panelTemperature)?'Thermistance du panneau':missing);
  el('fresh').textContent=live?'Relevé à '+new Date().toLocaleTimeString('fr-FR'):'Connexion interrompue';
 }
 let active=false,errorShown=false,pulse=0,busy=false,refreshTimer=0,reading=false,began=0,queued=false,debounce=0,epoch=0;
 async function refresh(){
  if(reading)return;reading=true;clearTimeout(refreshTimer);
  const c=new AbortController(),timer=setTimeout(()=>c.abort(),8000);
- try{const r=await fetch('/api/mesures',{cache:'no-store',signal:c.signal});if(!r.ok)throw Error();render(await r.json(),true)}
+ try{const r=await fetch('/api/mesures/details',{cache:'no-store',signal:c.signal});if(!r.ok)throw Error();render(await r.json(),true)}
  catch{render({},false)}finally{reading=false;clearTimeout(timer);refreshTimer=setTimeout(refresh,active?950:5000)}
 }
 const slider=el('slider');
@@ -179,12 +288,17 @@ static const char installPage[] = UI_START R"HTML(
 main{max-width:620px}.actions{display:grid;gap:14px}.actions h2{font-size:18px}
 .actions .note{margin:8px 0 14px}button{width:100%}#result{padding:12px 0}
 #result:empty{display:none}summary{cursor:pointer}details button{margin-top:10px}
+#install-progress:not([hidden]){display:flex;align-items:center;gap:12px;margin:0 0 16px}
+#install-bar{flex:1;min-width:0;height:14px;accent-color:#116552}
+#install-percent{font-variant-numeric:tabular-nums;font-weight:650}#open-home:not([hidden]){margin-bottom:16px}
 #recover{background:#834326}#recover:disabled{background:#e5ebe6;color:#536660}
 </style>
 <main><header><a href="/">← Venti’Connect</a><small>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</small></header>
 <h1>Mise à jour et récupération</h1>
 <p class="note">Une installation peut remplacer l’ancienne application et redémarre la carte. Maintiens l’alimentation.</p>
 <p id="result" role="status"></p>
+<div id="install-progress" hidden><progress id="install-bar" aria-label="Progression de l’étape"></progress><span id="install-percent" aria-hidden="true"></span></div>
+<p id="open-home" hidden><a href="/">Ouvrir l’accueil</a></p>
 <div class="actions">
 <section class="box"><h2>Dernière version</h2>
 <p class="note">Télécharge la dernière version compatible depuis GitHub.</p>
@@ -206,6 +320,7 @@ main{max-width:620px}.actions{display:grid;gap:14px}.actions h2{font-size:18px}
 <script>
 const el=id=>document.getElementById(id);
 const form=el('firmware-form'), message=el('result'), image=el('image');
+const progressArea=el('install-progress'), progressBar=el('install-bar'), percent=el('install-percent'), homeLink=el('open-home');
 const buttons=['send','auto','recover','rollback','stock'].map(el);
 const board=')HTML" BUNDLE_NAME R"HTML(', version=')HTML" VENTI_VERSION R"HTML(';
 const referenceSize=)HTML" VENTI_STRING(VENTI_REFERENCE_SIZE) R"HTML(;
@@ -220,19 +335,36 @@ if(board!=='esp32'){
 async function perform(action){
  buttons.forEach(button=>button.disabled=true);
  image.disabled=true;
+ homeLink.hidden=true;
  let restarting=false;
  try{restarting=await action()}
  catch(error){message.textContent=error.message||'Connexion interrompue. Vérifie la version active.'}
  finally{
   if(!restarting){
+   progressArea.hidden=true;
    buttons.forEach(button=>button.disabled=false);
    image.disabled=false;
   }
  }
 }
 
+function showProgress(stage,loaded,total){
+ progressArea.hidden=false;
+ if(message.textContent!==stage)message.textContent=stage;
+ if(total>0){
+  const value=Math.min(100,Math.floor(100*loaded/total));
+  progressBar.max=100;
+  progressBar.value=value;
+  percent.textContent=value+' %';
+ }else{
+  progressBar.removeAttribute('value');
+  percent.textContent='';
+ }
+}
+
 async function download(name,maxSize){
- message.textContent='Téléchargement de '+name+' depuis GitHub…';
+ const stage='Téléchargement depuis GitHub…';
+ showProgress(stage);
  const response=await fetch(base+name,{
   cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(45000)
  });
@@ -241,36 +373,102 @@ async function download(name,maxSize){
  if(!response.ok)throw Error('Téléchargement impossible (HTTP '+response.status+').');
  const length=Number(response.headers.get('Content-Length'));
  if(length>maxSize)throw Error('La taille annoncée est incompatible avec cette carte.');
- const bytes=await response.arrayBuffer();
- if(bytes.byteLength>maxSize)throw Error('Le fichier dépasse la taille maximale.');
+ const reader=response.body.getReader(), chunks=[];
+ let received=0;
+ // A compressed response can carry a Content-Length different from the decoded bytes.
+ const total=response.headers.get('Content-Encoding')?0:length;
+ while(true){
+  const {done,value}=await reader.read();
+  if(done)break;
+  received+=value.byteLength;
+  if(received>maxSize){await reader.cancel();throw Error('Le fichier dépasse la taille maximale.')}
+  chunks.push(value);
+  showProgress(stage,received,received>total?0:total);
+ }
+ const bytes=new Uint8Array(received);
+ let offset=0;
+ for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}
  return bytes;
 }
 
-function postImage(path,body,replace=false){
- const headers={'Content-Type':'application/octet-stream'};
- if(replace)headers['X-Venti-Replace']='oui';
- return fetch(path,{method:'POST',headers,body});
+class TransferError extends Error {}
+
+function postImage(path,body,replace=false,uploadStage='',processingStage='Vérification finale par la centrale…'){
+ return new Promise((resolve,reject)=>{
+  const request=new XMLHttpRequest();
+  request.open('POST',path);
+  request.timeout=135000;
+  request.setRequestHeader('Content-Type','application/octet-stream');
+  if(replace)request.setRequestHeader('X-Venti-Replace','oui');
+  if(body!==undefined){
+   showProgress(uploadStage,0,body.size??body.byteLength);
+   request.upload.onprogress=event=>showProgress(uploadStage,event.loaded,event.lengthComputable?event.total:0);
+   request.upload.onload=()=>showProgress(processingStage);
+  }else showProgress(processingStage);
+  request.onload=()=>resolve(request);
+  request.onerror=()=>reject(new TransferError('Connexion interrompue pendant la mise à jour.'));
+  request.ontimeout=()=>reject(new TransferError('La centrale a mis trop de temps à répondre.'));
+  request.onabort=()=>reject(new TransferError('Envoi interrompu.'));
+  request.send(body??null);
+ });
 }
 
-async function answer(response){
- const text=await response.text();
- if(!response.ok)throw Error(text||('Requête refusée (HTTP '+response.status+').'));
- return text;
+function answer(response){
+ if(response.status<200||response.status>=300)
+  throw Error(response.responseText||('Requête refusée (HTTP '+response.status+').'));
 }
 
-function reloadAfterUpdate(confirmedAt,expectedVersion){
+async function getUpdateStatus(){
+ try{
+  const response=await fetch('/api/update/status',{cache:'no-store',signal:AbortSignal.timeout(2500)});
+  if(response.ok){
+   const state=await response.json();
+   if(typeof state.demarrage==='string'&&typeof state.version==='string')return state;
+  }
+ }catch{/* La carte peut être en cours de redémarrage. */}
+ return null;
+}
+
+function returnToHomeAfterUpdate(confirmedAt,previousBoot,expectedVersion){
+ showProgress('La centrale redémarre. Patiente quelques secondes…');
  const wait=Math.max(4000,10000-(performance.now()-confirmedAt));
  const deadline=performance.now()+wait+45000;
+ let waitingForMeasures=false;
  async function check(){
+  const state=await getUpdateStatus();
   try{
-   const page=await fetch('/update',{cache:'no-store',signal:AbortSignal.timeout(2500)});
-   if(page.ok&&(!expectedVersion||(await page.text()).includes("version='"+expectedVersion+"'"))){
-    location.reload();
-    return;
+   if(!state||(!state.redemarrage&&state.demarrage!==previousBoot)){
+    const home=await fetch('/',{cache:'no-store',signal:AbortSignal.timeout(2500)});
+    const boot=home.headers.get('X-Venti-Boot');
+    if(home.ok&&(!boot||boot!==previousBoot)){
+     const versionMatches=!expectedVersion||(state?state.version===expectedVersion:
+       (await home.text()).includes(' · v'+expectedVersion+'</p>'));
+     if(!versionMatches){
+      progressArea.hidden=true;
+      message.textContent='La centrale répond, mais la version attendue n’a pas démarré.';
+      homeLink.hidden=false;
+      return;
+     }
+     if(state){
+      waitingForMeasures=true;
+      showProgress('La centrale a redémarré. Connexion aux mesures…');
+      const measures=await fetch('/api/mesures',{cache:'no-store',signal:AbortSignal.timeout(2500)});
+      if(!measures.ok)throw Error('Mesures indisponibles');
+      const sample=await measures.json();
+      if(typeof sample?.mode!=='string'&&typeof sample?.lecture_en_cours!=='boolean')throw Error('Mesures indisponibles');
+     }
+     location.replace('/');
+     return;
+    }
    }
   }catch{/* La carte peut être en cours de redémarrage. */}
   if(performance.now()<deadline)setTimeout(check,2000);
-  else message.textContent='La mise à jour a été envoyée. Recharge la page pour vérifier la version active.';
+  else{
+   progressArea.hidden=true;
+   message.textContent=waitingForMeasures?'La centrale a redémarré, mais les mesures ne répondent pas.':
+     'La centrale n’a pas confirmé son redémarrage. Réessaie d’ouvrir l’accueil.';
+   homeLink.hidden=false;
+  }
  }
  setTimeout(check,wait);
 }
@@ -280,32 +478,33 @@ async function verifyReference(file,required){
   if(required)throw Error('La taille du fichier Boisurel ne correspond pas à la référence.');
   return false;
  }
- message.textContent='Vérification de l’empreinte sur la carte, sans écriture…';
- const check=await postImage('/verification',file);
- if(!required&&check.status===400&&check.headers.get('X-Venti-Reference')==='mismatch')return false;
- await answer(check);
+ const check=await postImage('/verification',file,false,'Envoi du fichier pour vérification…',
+                             'Contrôle de l’empreinte par la centrale…');
+ if(!required&&check.status===400&&check.getResponseHeader('X-Venti-Reference')==='mismatch')return false;
+ answer(check);
  return true;
 }
 
 async function install(path,file,prompt,replace=false,expectedVersion=''){
  if(!confirm(prompt)){message.textContent='Opération annulée.';return false}
  const confirmedAt=performance.now();
- message.textContent=file===undefined?'Demande de redémarrage en cours. Maintiens l’alimentation.':
-                                     'Installation en cours. Maintiens l’alimentation.';
- const response=await postImage(path,file,replace).catch(error=>{
-  if(path==='/revenir')throw Error('Connexion interrompue. Le redémarrage a peut-être déjà commencé. Rouvre l’accueil pour vérifier l’application active.');
-  throw error;
- });
- message.textContent=await answer(response);
- if(path==='/update'||path==='/update/github'){
-  message.textContent='Mise à jour reçue. La page se rechargera après le redémarrage.';
-  reloadAfterUpdate(confirmedAt,expectedVersion);
+ showProgress('Préparation de l’installation…');
+ let previousBoot=(await getUpdateStatus())?.demarrage;
+ try{
+  const response=await postImage(path,file,replace,'Envoi du firmware à la centrale…',
+   file===undefined?'Sélection de l’application…':'Finalisation et vérification de l’image par la centrale…');
+  answer(response);
+  previousBoot=previousBoot??response.getResponseHeader('X-Venti-Boot');
+ }catch(error){
+  // The SDK rolls back and restarts before replying on this route.
+  if(path!=='/revenir'||!(error instanceof TransferError))throw error;
  }
+ returnToHomeAfterUpdate(confirmedAt,previousBoot,expectedVersion);
  return true;
 }
 
 el('auto').onclick=()=>perform(async()=>{
- const data=new Uint8Array(await download(board+'.vcu',2110000));
+ const data=await download(board+'.vcu',2110000);
  const chipId=board==='esp32'?0:9;
  if(data.length<20||String.fromCharCode(...data.slice(0,4))!=='VNT1'||data[4]!==chipId)
   throw Error('Paquet incompatible avec cette carte.');
@@ -315,8 +514,8 @@ el('auto').onclick=()=>perform(async()=>{
   message.textContent='Version '+version+' à jour.';
   return false;
  }
- message.textContent='Contrôle du paquet avant écriture…';
- await answer(await postImage('/update/check',data));
+ answer(await postImage('/update/check',data,false,'Envoi du paquet pour vérification…',
+                        'Authentification du paquet par la centrale…'));
  const nextVersion=next.join('.');
  return install('/update/github',data,'Installer la version '+nextVersion+' et redémarrer ?',true,nextVersion);
 });
@@ -354,6 +553,134 @@ static const char rebootPage[] = UI_START R"HTML(
 <main style="max-width:540px"><a href="/">← Venti’Connect</a><h1>Redémarrer la carte</h1>
 <form method="post" action="/reboot" class="box"><p>La connexion sera interrompue quelques instants. Les réglages seront conservés.</p>
 <button style="margin-top:20px" type="submit">Redémarrer maintenant</button></form></main></html>)HTML";
+#if CONFIG_IDF_TARGET_ESP32
+static const char historyPage[] = UI_START R"HTML(
+<html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Historique sur 72 h · Venti’Connect</title>)HTML" UI_CSS R"HTML(
+<style>
+.plot{margin:14px 0}.plot h2{font-size:18px}.plot canvas{display:block;width:100%;height:174px}.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0 0}.legend label{font-weight:500}.legend input{accent-color:currentColor}#reading{margin:10px 0;min-height:44px}.plot .note{margin-top:5px}
+</style>
+<main><header><a href="/">← Venti’Connect</a><a href="https://probe.lpz.ovh/plotsChart.html?station=VP2_Serramoune&amp;sensorList=irradiance:solar,temperature:inTemp,temperature:outTemp,humidity:inHumidity,humidity:outHumidity" rel="noreferrer" target="_blank">Ouvrir les graphiques Probe ↗</a></header>
+<h1>Historique des 72 dernières heures</h1><p id="status" class="note" role="status">Chargement des relevés…</p>
+<p id="reading" class="note">Survole un graphique pour consulter ses valeurs.</p><div id="plots"></div></main>
+<template id="plot-template"><section class="box plot"><h2></h2><canvas role="img"></canvas><div class="legend"></div><p class="note"></p></section></template>
+<script>
+const el=id=>document.getElementById(id);
+const hour=3600, windowSeconds=72*hour;
+const date=new Intl.DateTimeFormat('fr-FR',{weekday:'short',hour:'2-digit',minute:'2-digit'});
+const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:2});
+const groups=[
+ ['Températures','°C',[['Probe extérieur','#136453','probe',1],['Probe intérieur','#0762a0','probe',2],
+  ['Venti intérieur','#6d458b','venti',1],['Air entrant Venti','#a04a1a','venti',2],['Sous les tuiles','#ae1b53','venti',3]]],
+ ['Humidités','%',[['Probe extérieur','#136453','probe',3],['Probe intérieur','#0762a0','probe',4],
+  ['Venti intérieur','#6d458b','venti',4],['Air entrant Venti','#a04a1a','venti',5]]],
+ ['Irradiance','W/m²',[['Probe solaire','#a6530b','probe',6]]],
+ ['Pluie','mm',[['Probe par intervalle','#0762a0','probe',5]]],
+ ['Vitesse moteur','tr/min',[['Venti · maximum sur 5 min','#6d458b','venti',6]]]
+];
+let data={probe:[],venti:[]},end=Date.now()/1000,cursor=null;
+const range=()=>[end-windowSeconds,end];
+const axes={left:53,right:10,top:14,bottom:29};
+const plots=groups.map(([title,unit,series])=>{
+ const section=el('plot-template').content.firstElementChild.cloneNode(true);
+ section.querySelector('h2').textContent=title+' ('+unit+')';
+ const canvas=section.querySelector('canvas'), note=section.querySelector('.note');
+ canvas.setAttribute('aria-label',title+' sur les 72 dernières heures');
+ const choices=series.map(([name,color,source,index])=>{
+  const label=document.createElement('label'), box=document.createElement('input');
+  box.type='checkbox';box.checked=true;label.style.color=color;
+  label.append(box,name);section.querySelector('.legend').append(label);
+  box.onchange=()=>{cursor=null;drawAll()};
+  return {name,color,source,index,box};
+ });
+ const plot={canvas,note,choices,unit};
+ canvas.onpointermove=event=>{
+  const pos=event.clientX-canvas.getBoundingClientRect().left;
+  const fraction=Math.max(0,Math.min(1,(pos-axes.left)/(canvas.clientWidth-axes.left-axes.right)));
+  cursor=range()[0]+fraction*windowSeconds;
+  const values=choices.filter(choice=>choice.box.checked).map(choice=>{
+   const points=visible(choice);
+   const nearest=points.reduce((best,row)=>Math.abs(row[0]-cursor)<Math.abs((best?.[0]??Infinity)-cursor)?row:best,null);
+   const maxDistance=choice.source==='probe'?hour:Math.max(300,8*windowSeconds/canvas.clientWidth);
+   return nearest&&Math.abs(nearest[0]-cursor)<=maxDistance?
+    choice.name+' '+number.format(nearest[choice.index])+' '+unit+' ('+new Date(nearest[0]*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+')':null;
+  }).filter(Boolean);
+  el('reading').textContent=date.format(cursor*1000)+' · '+(values.join(' · ')||'Aucune mesure à cette heure');
+  drawAll();
+ };
+ canvas.onpointerleave=()=>{cursor=null;drawAll()};
+ el('plots').append(section);
+ return plot;
+});
+function visible(choice){
+ const [from,to]=range();
+ return data[choice.source].filter(row=>row[0]>=from&&row[0]<=to&&Number.isFinite(row[choice.index]));
+}
+function draw(plot){
+ const {canvas,note,choices}=plot, width=canvas.clientWidth, height=canvas.clientHeight, ratio=devicePixelRatio||1;
+ if(!width)return;
+ if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){
+  canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
+ }
+ const ctx=canvas.getContext('2d');ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
+ const lines=choices.filter(choice=>choice.box.checked).map(choice=>({choice,points:visible(choice)}));
+ const values=lines.flatMap(({choice,points})=>points.map(row=>row[choice.index]));
+ note.textContent=values.length?'':choices.some(choice=>choice.box.checked)?'Aucun relevé disponible sur cette période.':'Sélectionne une série.';
+ if(!values.length)return;
+ const bottom=height-axes.bottom,right=width-axes.right;
+ const from=range()[0];
+ const x=stamp=>axes.left+(stamp-from)/windowSeconds*(right-axes.left);
+ const lowest=Math.min(...values),highest=Math.max(...values);
+ const span=Math.max(1,highest-lowest), min=lowest-span*.08,max=highest+span*.08;
+ const y=value=>bottom-(value-min)/(max-min)*(bottom-axes.top);
+ ctx.font='11px system-ui';ctx.fillStyle='#516562';ctx.strokeStyle='#dbe4dd';ctx.lineWidth=1;
+ for(let i=0;i<4;i++){
+  const value=min+(max-min)*i/3, py=y(value);
+  ctx.beginPath();ctx.moveTo(axes.left,py);ctx.lineTo(right,py);ctx.stroke();
+  ctx.fillText(number.format(value),2,py+4);
+ }
+ for(let i=0;i<4;i++){
+  const stamp=from+i*24*hour, label=date.format(stamp*1000);
+  ctx.fillText(label,Math.max(axes.left,Math.min(x(stamp),right-ctx.measureText(label).width)),height-6);
+ }
+ for(const {choice,points} of lines){
+  ctx.strokeStyle=ctx.fillStyle=choice.color;ctx.lineWidth=2;ctx.beginPath();
+  let prev=0;
+  for(const row of points){
+   const px=x(row[0]),py=y(row[choice.index]);
+   if(prev&&row[0]-prev<=(choice.source==='probe'?5400:450))ctx.lineTo(px,py);else ctx.moveTo(px,py);
+   prev=row[0];
+  }
+  ctx.stroke();
+  if(points.length<=140)for(const row of points){ctx.beginPath();ctx.arc(x(row[0]),y(row[choice.index]),2,0,Math.PI*2);ctx.fill()}
+ }
+ if(cursor!==null){ctx.strokeStyle='#718780';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x(cursor),axes.top);ctx.lineTo(x(cursor),bottom);ctx.stroke()}
+}
+function drawAll(){plots.forEach(draw)}
+async function load(url){
+ const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(8000)});
+ if(!response.ok)throw Error('HTTP '+response.status);
+ const result=await response.json();
+ if(!Array.isArray(result.points))throw Error('Série indisponible');
+ return result;
+}
+async function refresh(){
+ const [probe,venti]=await Promise.allSettled([load('/api/historique/probe'),load('/api/historique/venti')]);
+ if(probe.status==='fulfilled')data.probe=probe.value.points;
+ if(venti.status==='fulfilled')data.venti=venti.value.points;
+ end=(venti.status==='fulfilled'&&venti.value.fin)||Date.now()/1000;
+ const source=[['Probe',probe],['Venti’Connect',venti]].map(([label,result])=>{
+  if(result.status==='rejected')return label+' indisponible';
+  const count=result.value.points.length;
+  return label+' · '+(count?count+' relevés':'aucun relevé');
+ });
+ el('status').textContent=source.join(' / ');
+ drawAll();
+}
+new ResizeObserver(drawAll).observe(el('plots'));
+refresh();setInterval(refresh,60000);
+</script></html>)HTML";
+#endif
 #undef UI_START
 #undef UI_CSS
 #undef DEVICE_LABEL

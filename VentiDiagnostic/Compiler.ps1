@@ -1,7 +1,9 @@
 param(
     [ValidateSet('ESP32', 'ESP32-S3')]
     [string]$Carte = 'ESP32',
-    [switch]$PointAcces
+    [switch]$PointAcces,
+    [ValidatePattern('\.bin$')]
+    [string]$FichierSortie
 )
 
 $ErrorActionPreference = 'Stop'
@@ -78,7 +80,12 @@ if ($Carte -eq 'ESP32-S3') {
 } else {
     $carteArduino = 'esp32:esp32:esp32:FlashSize=8M,PartitionScheme=default,FlashMode=qout,FlashFreq=40'
     # The Arduino 2.0.17 QOUT menu otherwise emits a DOUT application.
-    $optionsFlash += @('--build-property', 'build.flash_mode=qout')
+    $capaciteApplication = 0x200000
+    # Arduino CLI can recreate the build directory before running its prebuild hooks.
+    $partitionsNatives = 'recipe.hooks.prebuild.1.pattern.windows=cmd /c copy /y "{build.source.path}\Partitions-Centrale.csv" "{build.path}\partitions.csv"'
+    $optionsFlash += @('--build-property', 'build.flash_mode=qout',
+                       '--build-property', "upload.maximum_size=$capaciteApplication",
+                       '--build-property', $partitionsNatives)
     $nomImage = 'VentiDiagnostic.esp32.bin'
 }
 
@@ -89,7 +96,11 @@ New-Item -ItemType Directory -Force -Path $sortie | Out-Null
 & $cli compile --fqbn $carteArduino @optionsFlash --build-path $compilation --output-dir $sortie $PSScriptRoot
 if ($LASTEXITCODE -ne 0) { throw 'Échec de la compilation.' }
 
-$image = Join-Path $sortie $nomImage
+$image = if ($FichierSortie) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($FichierSortie)
+} else {
+    Join-Path $sortie $nomImage
+}
 $bytes = [IO.File]::ReadAllBytes((Join-Path $sortie 'VentiDiagnostic.ino.bin'))
 # Keep the manual installer embedded even when LittleFS or GitHub is unavailable.
 $contenu = [Text.Encoding]::ASCII.GetString($bytes)
@@ -101,10 +112,14 @@ if ($code -notmatch '\{"/update",\s*HTTP_GET,' -or $code -notmatch '\{"/update",
     throw 'La page /update et son traitement POST sont obligatoires.'
 }
 if ($Carte -eq 'ESP32') {
+    if ($bytes.Length -gt $capaciteApplication) {
+        throw 'Image trop grande pour un emplacement OTA de la centrale.'
+    }
     if ($bytes[0] -ne 0xe9 -or $bytes[2] -ne 1 -or $bytes[3] -ne 0x30 -or [BitConverter]::ToUInt16($bytes, 12) -ne 0) {
         throw 'En-tête inattendu pour la centrale ESP32 QOUT 40 MHz 8 Mio.'
     }
 }
-Copy-Item -LiteralPath (Join-Path $sortie 'VentiDiagnostic.ino.bin') -Destination $image -Force
+New-Item -ItemType Directory -Force -Path (Split-Path -Parent $image) | Out-Null
+[IO.File]::WriteAllBytes($image, $bytes)
 Get-Item -LiteralPath $image | Select-Object FullName, Length
 Get-FileHash -LiteralPath $image -Algorithm SHA256 | Select-Object Hash
