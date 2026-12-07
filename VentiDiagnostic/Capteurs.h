@@ -19,6 +19,20 @@ static constexpr gpio_num_t sensorSda = GPIO_NUM_21;
 static constexpr gpio_num_t sensorScl = GPIO_NUM_22;
 static constexpr uint16_t sensorTimeoutMs = 50;
 
+static void readReleasedBus(int &sda, int &scl) {
+    gpio_config_t lines = {};
+    lines.pin_bit_mask = (1ULL << sensorSda) | (1ULL << sensorScl);
+    lines.mode = GPIO_MODE_INPUT;
+    lines.pull_up_en = GPIO_PULLUP_ENABLE;
+    if (gpio_config(&lines) != ESP_OK) {
+        sda = scl = -1;
+        return;
+    }
+    delay(2);
+    sda = gpio_get_level(sensorSda);
+    scl = gpio_get_level(sensorScl);
+}
+
 struct SensorAttempt {
     const char *status = "attente";
     const char *phase = "attente";
@@ -75,11 +89,10 @@ static bool readSensor(uint8_t address, const uint8_t *command, size_t count,
 }
 
 static void formatSensor(char *text, size_t capacity, uint8_t address,
-                         SensorFamily &family, SensorDiagnostic &diagnostic) {
+                         SensorFamily &family, SensorDiagnostic &diagnostic, const char *busError) {
     strcpy(text, "null");
-    if (!sensorsReady) {
-        diagnostic.attempts[0].status = "initialisation";
-        diagnostic.attempts[0].phase = "initialisation";
+    if (busError) {
+        diagnostic.attempts[0].status = busError;
         return;
     }
     constexpr uint8_t measureSht4[] = {0xfd};
@@ -111,7 +124,9 @@ static portMUX_TYPE sampleLock = portMUX_INITIALIZER_UNLOCKED;
 static char lastInside[96] = "null", lastIntake[96] = "null";
 static SensorDiagnostic last44, last45;
 static int lastSda = -1, lastScl = -1;
-static uint32_t lastFrequency;
+static int lastReleasedSda = -1, lastReleasedScl = -1;
+static uint32_t lastFrequency, lastConfiguredFrequency;
+static bool lastBusInitialized;
 static unsigned long lastSampleTime, sampleSequence, lastSampleDuration;
 static bool sensorTaskStarted;
 
@@ -119,19 +134,29 @@ static void sensorWorker(void *) {
     while (millis() - sensorPowerOn < 3000UL) delay(100);
     unsigned failed = 0;
     uint32_t busFrequency = 100000;
+    uint32_t configuredFrequency = 0;
+    int releasedSda = -1, releasedScl = -1;
     SensorFamily insideFamily = SensorFamily::Unknown, intakeFamily = SensorFamily::Sht3;
     for (;;) {
         const unsigned long sampleStarted = millis();
         if (!sensorsReady) {
-            sensorsReady = Wire.begin(sensorSda, sensorScl, busFrequency);
-            if (sensorsReady) Wire.setTimeOut(sensorTimeoutMs);
+            // Sample with the ESP32 outputs released, before handing the pins to the driver.
+            readReleasedBus(releasedSda, releasedScl);
+            if (releasedSda == 1 && releasedScl == 1)
+                sensorsReady = Wire.begin(sensorSda, sensorScl, busFrequency);
+            if (sensorsReady) {
+                Wire.setTimeOut(sensorTimeoutMs);
+                configuredFrequency = Wire.getClock();
+            }
         }
         char inside[96], intake[96];
-        const int sda = sensorsReady ? gpio_get_level(sensorSda) : -1;
-        const int scl = sensorsReady ? gpio_get_level(sensorScl) : -1;
+        const int sda = sensorsReady ? gpio_get_level(sensorSda) : releasedSda;
+        const int scl = sensorsReady ? gpio_get_level(sensorScl) : releasedScl;
+        const char *busError = scl == 0 ? "scl_bas" : sda == 0 ? "sda_bas" :
+                               !sensorsReady ? "initialisation" : nullptr;
         SensorDiagnostic result44, result45;
-        formatSensor(inside, sizeof(inside), 0x44, insideFamily, result44);
-        formatSensor(intake, sizeof(intake), 0x45, intakeFamily, result45);
+        formatSensor(inside, sizeof(inside), 0x44, insideFamily, result44, busError);
+        formatSensor(intake, sizeof(intake), 0x45, intakeFamily, result45, busError);
         const unsigned long measured = millis();
         portENTER_CRITICAL(&sampleLock);
         strcpy(lastInside, inside);
@@ -143,12 +168,17 @@ static void sensorWorker(void *) {
         last45 = result45;
         lastSda = sda;
         lastScl = scl;
+        lastReleasedSda = releasedSda;
+        lastReleasedScl = releasedScl;
         lastFrequency = busFrequency;
+        lastConfiguredFrequency = configuredFrequency;
+        lastBusInitialized = sensorsReady;
         portEXIT_CRITICAL(&sampleLock);
         if (inside[0] == 'n' && intake[0] == 'n') {
             if (++failed >= 2) {
                 if (sensorsReady) Wire.end();
                 sensorsReady = false;
+                configuredFrequency = 0;
                 busFrequency = busFrequency == 100000 ? 50000 : 100000;
                 failed = 0;
             }

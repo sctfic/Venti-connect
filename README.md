@@ -8,6 +8,18 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Sondes, adresses I²C et décodage des mesures](doc/capteurs.md)
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 
+## Version 0.4.6
+
+Enregistre ou remplace le nom attribué à la centrale par ton routeur dans `/update`, sous « Accès par nom DNS ». Ouvre ce réglage à l’adresse IP de la centrale. Une fois le nom enregistré, les commandes, les mises à jour et le redémarrage fonctionnent depuis ce nom en HTTP. Pour télécharger la 0.4.6 à partir d’une version antérieure, ouvre d’abord `/update` à l’adresse IP.
+
+Le diagnostic I²C vérifie les niveaux des lignes avant de les confier au pilote. L’accueil indique si l’horloge SCL ou les données SDA restent au niveau bas, et `/api/mesures` indique les niveaux avant l’ouverture de Wire.
+
+## Version 0.4.5
+
+Les commandes locales indiquent la cause d’un refus HTTP 403. Pour l’essai PWM, ouvre la page directement en HTTP à l’adresse IP de la centrale. La carte accepte aussi le port HTTP par défaut `:80` explicite dans l’origine. Le motif d’un refus PWM est enregistré dans `journal_moteur.commande.motif` sur `/api/mesures`.
+
+Le tableau de bord affiche séparément la tension d’alimentation et la mesure à l’entrée GPIO 33. Les volts d’alimentation nécessitent le rapport du pont diviseur. Le JSON I²C précise si l’initialisation a réussi et à quelle fréquence le pilote a configuré le bus pour le dernier relevé.
+
 ## Version 0.4.4
 
 La page `/update` réunit la dernière version GitHub, le sélecteur d’application locale et la récupération Boisurel. L’ancienne adresse `/firmware` ouvre la même page. Le firmware reconnaît l’image Boisurel de référence à son empreinte et contrôle la restauration. Les options de basculement entre applications restent disponibles dans le volet « Applications déjà en mémoire ». Voir les [détails de la récupération](doc/mise-a-jour.md).

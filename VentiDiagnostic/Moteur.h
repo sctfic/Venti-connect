@@ -165,11 +165,12 @@ static void prepareMotorTest() {
 
 static esp_err_t manualMotor(httpd_req_t *request) {
 #if CONFIG_IDF_TARGET_ESP32S3
-    if (!localAction(request)) return sendText(request, "403 Forbidden", "Origine refusée.");
+    if (const auto *rejection = localActionRejection(request))
+        return sendText(request, "403 Forbidden", rejection->message);
     return sendText(request, "409 Conflict", "Banc S3 sans moteur.");
 #else
-    if (const char *reason = localActionRejection(request))
-        return motorReply(request, "403 Forbidden", 403, "Origine refusée.", reason);
+    if (const auto *rejection = localActionRejection(request))
+        return motorReply(request, "403 Forbidden", 403, rejection->message, rejection->reason);
     char command[12] = {};
     if (request->content_len || httpd_req_get_hdr_value_str(request, "X-Venti-Motor", command, sizeof(command)) != ESP_OK)
         return motorReply(request, "400 Bad Request", 400, "Commande invalide.", "commande_invalide");

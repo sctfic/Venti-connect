@@ -6,14 +6,20 @@
 #include <esp_http_server.h>
 #include <esp_ota_ops.h>
 #include <esp_timer.h>
+#include <nvs.h>
 #include "AccesWifi.local.h"
 #include "Retour.h"
 #include "Centrale.h"
 #include "Capteurs.h"
 #include "MesuresAnalogiques.h"
 
+struct LocalActionRejection {
+    const char *reason;
+    const char *message;
+};
+
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.4"
+#define VENTI_VERSION "0.4.6"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -112,21 +118,85 @@ static IPAddress webAddress() {
     return VENTI_DHCP ? WiFi.localIP() : WiFi.softAPIP();
 }
 
-static const char *localActionRejection(httpd_req_t *request) {
-    const IPAddress address = webAddress();
-    if (!address) return "adresse_wifi_indisponible";
-    const String host = address.toString();
-    if (!headerEquals(request, "Host", host.c_str()) &&
-        !headerEquals(request, "Host", (host + ":80").c_str())) return "hote_inattendu";
-    if (headerEquals(request, "Sec-Fetch-Site", "cross-site")) return "requete_inter_site";
-    const String origin = String("http://") + host;
-    if (httpd_req_get_hdr_value_len(request, "Origin") &&
-        !headerEquals(request, "Origin", origin.c_str())) return "origine_inattendue";
-    return nullptr;
+static constexpr size_t dnsNameCapacity = 254;
+static char trustedDns[dnsNameCapacity];
+
+static bool normalizeDnsName(char *name) {
+    size_t length = strlen(name);
+    if (length && name[length - 1] == '.') name[--length] = '\0';
+    if (!length || length >= dnsNameCapacity) return false;
+    size_t labelLength = 0;
+    bool labelHasLetter = false;
+    for (size_t i = 0; i < length; ++i) {
+        char &c = name[i];
+        if (c == '.') {
+            if (!labelLength || name[i - 1] == '-') return false;
+            labelLength = 0;
+            labelHasLetter = false;
+            continue;
+        }
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        const bool letter = c >= 'a' && c <= 'z';
+        if (!letter && !(c >= '0' && c <= '9') && !(c == '-' && labelLength)) return false;
+        labelHasLetter |= letter;
+        if (++labelLength > 63) return false;
+    }
+    return labelLength && name[length - 1] != '-' && labelHasLetter;
 }
 
-static bool localAction(httpd_req_t *request) {
-    return localActionRejection(request) == nullptr;
+static void loadTrustedDns() {
+    nvs_handle_t config;
+    if (nvs_open("venti_web", NVS_READONLY, &config) != ESP_OK) return;
+    size_t length = sizeof(trustedDns);
+    if (nvs_get_str(config, "dns", trustedDns, &length) != ESP_OK || !normalizeDnsName(trustedDns))
+        trustedDns[0] = '\0';
+    nvs_close(config);
+}
+
+static const LocalActionRejection *localActionRejection(httpd_req_t *request, bool directOnly = false);
+
+static const LocalActionRejection *localActionRejection(httpd_req_t *request, bool directOnly) {
+    static constexpr LocalActionRejection noAddress = {"adresse_wifi_indisponible",
+        "Origine refusée. L’adresse IP de la centrale n’est pas encore disponible."};
+    static constexpr LocalActionRejection wrongHost = {"hote_inattendu",
+        "Origine refusée. Ouvre la page en HTTP à l’adresse IP de la centrale ou utilise son nom DNS enregistré."};
+    static constexpr LocalActionRejection dnsSetup = {"adresse_ip_requise",
+        "Ouvre la page de mise à jour à l’adresse IP de la centrale pour enregistrer son nom DNS."};
+    static constexpr LocalActionRejection crossSite = {"requete_inter_site",
+        "Origine refusée. La requête provient d’un autre site. Ouvre directement la page de la centrale."};
+    static constexpr LocalActionRejection wrongOrigin = {"origine_inattendue",
+        "Origine refusée. Ouvre la page de la centrale en HTTP et lance l’action depuis cette page."};
+    const IPAddress address = webAddress();
+    if (!address) return &noAddress;
+    char host[dnsNameCapacity + 4];
+    if (httpd_req_get_hdr_value_str(request, "Host", host, sizeof(host)) != ESP_OK) return &wrongHost;
+    char *port = strchr(host, ':');
+    if (port) {
+        if (strcmp(port, ":80") != 0) return &wrongHost;
+        *port = '\0';
+    }
+    const String ip = address.toString();
+    const bool direct = ip == host;
+    if (directOnly && !direct) return &dnsSetup;
+    if (!direct) {
+        char name[sizeof(host)];
+        strcpy(name, host);
+        // Trust only a name saved from the IP page. A DNS lookup alone also accepts rebinding.
+        if (!normalizeDnsName(name) || strcmp(name, trustedDns) != 0) return &wrongHost;
+    }
+    if (headerEquals(request, "Sec-Fetch-Site", "cross-site")) return &crossSite;
+    if (httpd_req_get_hdr_value_len(request, "Origin")) {
+        char origin[sizeof(host) + sizeof("http://:80")];
+        if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof(origin)) != ESP_OK ||
+            strncasecmp(origin, "http://", 7) != 0) return &wrongOrigin;
+        char *originPort = strchr(origin + 7, ':');
+        if (originPort) {
+            if (strcmp(originPort, ":80") != 0) return &wrongOrigin;
+            *originPort = '\0';
+        }
+        if (strcasecmp(origin + 7, host) != 0) return &wrongOrigin;
+    }
+    return nullptr;
 }
 
 static bool pendingVerification() {
@@ -176,6 +246,8 @@ static esp_err_t queueRestart(httpd_req_t *request) {
 #include "Moteur.h"
 
 static esp_err_t rebootDevice(httpd_req_t *request) {
+    if (const auto *rejection = localActionRejection(request))
+        return sendText(request, "403 Forbidden", rejection->message);
     OtaLock lock;
     if (!lock || restartScheduled || motorBusy || pendingVerification() || !selectedIsRunning())
         return sendText(request, "409 Conflict", "Redémarrage indisponible. Arrête le test moteur et vérifie l’état OTA.");
@@ -188,9 +260,44 @@ static esp_err_t rebootDevice(httpd_req_t *request) {
     return sendText(request, "202 Accepted", "Redémarrage demandé. Rouvre l’accueil dans quelques secondes.");
 }
 
+static esp_err_t readDnsSettings(httpd_req_t *request) {
+    const auto address = webAddress().toString();
+    char json[dnsNameCapacity + 44];
+    snprintf(json, sizeof(json), "{\"ip\":\"%s\",\"nom_dns\":\"%s\"}", address.c_str(), trustedDns);
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_type(request, "application/json");
+    return httpd_resp_sendstr(request, json);
+}
+
+static esp_err_t saveDnsSettings(httpd_req_t *request) {
+    if (const auto *rejection = localActionRejection(request, true))
+        return sendText(request, "403 Forbidden", rejection->message);
+    char name[dnsNameCapacity + 1];
+    if (request->content_len ||
+        httpd_req_get_hdr_value_str(request, "X-Venti-DNS", name, sizeof(name)) != ESP_OK ||
+        !normalizeDnsName(name))
+        return sendText(request, "400 Bad Request", "Saisis le nom DNS seul, sans http:// ni port.");
+    if (strcmp(name, trustedDns) == 0) return sendText(request, "200 OK", "Nom DNS déjà enregistré.");
+    OtaLock lock;
+    if (!lock || motorBusy || restartScheduled)
+        return sendText(request, "409 Conflict", "Attends la fin de l’opération en cours.");
+    if (!powerForWrite()) return lowSupply(request);
+    nvs_handle_t config;
+    esp_err_t result = nvs_open("venti_web", NVS_READWRITE, &config);
+    if (result == ESP_OK) {
+        result = nvs_set_str(config, "dns", name);
+        if (result == ESP_OK) result = nvs_commit(config);
+        nvs_close(config);
+    }
+    if (result != ESP_OK) return sendText(request, "500 Internal Server Error", "Enregistrement du nom DNS impossible.");
+    strcpy(trustedDns, name);
+    return sendText(request, "200 OK", "Nom DNS enregistré. Tu peux maintenant ouvrir l’interface à cette adresse.");
+}
+
 static esp_err_t restorePrevious(httpd_req_t *request) {
     if (motorBusy) return sendText(request, "409 Conflict", "Arrête le test moteur avant de changer de version.");
-    if (!localAction(request)) return sendText(request, "403 Forbidden", "Action réservée à l’interface Wi-Fi locale.");
+    if (const auto *rejection = localActionRejection(request))
+        return sendText(request, "403 Forbidden", rejection->message);
     OtaLock lock;
     if (!lock || !selectedIsRunning()) return sendText(request, "409 Conflict", "Sélection de démarrage indisponible.");
     if (restartScheduled) return sendText(request, "409 Conflict", "Redémarrage en cours.");
@@ -229,7 +336,8 @@ static bool receiveFirmwareBytes(httpd_req_t *request, uint8_t *buffer, size_t c
 }
 
 static esp_err_t verifyReferenceFile(httpd_req_t *request) {
-    if (!localAction(request)) return sendText(request, "403 Forbidden", "Origine refusée.");
+    if (const auto *rejection = localActionRejection(request))
+        return sendText(request, "403 Forbidden", rejection->message);
     receiveDeadline = esp_timer_get_time() + 120000000LL;
     verifiedUntil = 0;
     if (restartScheduled || pendingVerification())
@@ -252,7 +360,8 @@ static esp_err_t verifyReferenceFile(httpd_req_t *request) {
 
 static esp_err_t uploadFirmware(httpd_req_t *request) {
     if (motorBusy) return sendText(request, "409 Conflict", "Arrête le test moteur avant une mise à jour.");
-    if (!localAction(request)) return sendText(request, "403 Forbidden", "Action réservée à l’interface Wi-Fi locale.");
+    if (const auto *rejection = localActionRejection(request))
+        return sendText(request, "403 Forbidden", rejection->message);
     OtaLock lock;
     if (!lock) return sendText(request, "409 Conflict", "Retour en cours.");
     receiveDeadline = esp_timer_get_time() + 120000000LL;
@@ -353,13 +462,15 @@ static esp_err_t measures(httpd_req_t *request) {
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "application/json");
 #if CONFIG_IDF_TARGET_ESP32
-    char inside[96], intake[96], json[1040];
+    char inside[96], intake[96], json[1120];
     portENTER_CRITICAL(&sampleLock);
     const unsigned long measured = lastSampleTime;
     const unsigned long sequence = sampleSequence, duration = lastSampleDuration;
     const SensorDiagnostic result44 = last44, result45 = last45;
     const int sda = lastSda, scl = lastScl;
-    const uint32_t frequency = lastFrequency;
+    const int releasedSda = lastReleasedSda, releasedScl = lastReleasedScl;
+    const uint32_t frequency = lastFrequency, configuredFrequency = lastConfiguredFrequency;
+    const bool busInitialized = lastBusInitialized;
     strcpy(inside, lastInside);
     strcpy(intake, lastIntake);
     portEXIT_CRITICAL(&sampleLock);
@@ -375,6 +486,8 @@ static esp_err_t measures(httpd_req_t *request) {
     const unsigned supplySenseMv = analogReadMilliVolts(33);
     const int gpio25 = digitalRead(25);
     char speed[16] = "null", panelC[16], outsideC[16], supplyV[16], roof[48] = "null";
+    char configuredHz[12] = "null";
+    if (configuredFrequency) snprintf(configuredHz, sizeof(configuredHz), "%lu", static_cast<unsigned long>(configuredFrequency));
     const int rpm = fanRpm.load();
     if (rpm >= 0) snprintf(speed, sizeof(speed), "%d", rpm);
     formatAnalogNumber(panelC, sizeof(panelC), thermistorCelsius(panel, -15.0, 135.0));
@@ -392,7 +505,9 @@ static esp_err_t measures(httpd_req_t *request) {
              "\"ventilateur_tr_min\":%s,\"etat_gpio25\":%d,\"repos_moteur_configure\":%s,\"sous_tension_detectee\":%s,"
              "\"essai_moteur\":%s,\"consigne_pct\":%u,\"reste_essai_s\":%u,\"etat_moteur\":\"%s\","
              "\"i2c\":{\"hz\":%u,\"0x44\":\"%s\",\"0x45\":\"%s\",\"age_ms\":%lu,\"timeout_ms\":%u,"
+             "\"initialise\":%s,\"hz_configures\":%s,"
              "\"sda_repos\":%d,\"scl_repos\":%d,\"numero\":%lu,\"fin_ms_depuis_demarrage\":%lu,"
+             "\"sda_avant_wire\":%d,\"scl_avant_wire\":%d,"
              "\"duree_ms\":%lu,\"detail\":{\"0x44\":",
              inside, intake, roof, waiting ? "true" : "false", panel, outside, supply, rail,
              panelC, outsideC, supplyV, supplySenseMv, mainDividerRatio > 0 ? "true" : "false",
@@ -400,7 +515,8 @@ static esp_err_t measures(httpd_req_t *request) {
              stockPowerLow(supply, gpio25 == HIGH) ? "true" : "false",
              motorBusy ? "true" : "false", motorPercent.load(), secondsLeft(), motorStatus.load(),
              unsigned(frequency), result44.last().status, result45.last().status, age, unsigned(sensorTimeoutMs),
-             sda, scl, sequence, measured, duration);
+             busInitialized ? "true" : "false", configuredHz,
+             sda, scl, sequence, measured, releasedSda, releasedScl, duration);
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK) return ESP_FAIL;
     formatSensorDiagnostic(json, sizeof(json), result44);
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
@@ -477,15 +593,8 @@ void setup() {
         .name = "venti-restart",
     };
     if (esp_timer_create(&timerConfig, &restartTimer) != ESP_OK) return;
+    loadTrustedDns();
 
-    httpd_handle_t server = nullptr;
-    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
-    config.max_uri_handlers = 18;
-    config.stack_size = 8192;
-    config.recv_wait_timeout = 5;
-    config.send_wait_timeout = 5;
-    config.lru_purge_enable = true;
-    if (httpd_start(&server, &config) != ESP_OK) return;
     const httpd_uri_t routes[] = {
         {"/", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, homePage); }, nullptr},
         {"/mesures", HTTP_GET, measures, nullptr},
@@ -493,6 +602,8 @@ void setup() {
         {"/api/mesures", HTTP_GET, measures, nullptr},
         {"/reboot", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, rebootPage); }, nullptr},
         {"/reboot", HTTP_POST, rebootDevice, nullptr},
+        {"/reseau", HTTP_GET, readDnsSettings, nullptr},
+        {"/reseau", HTTP_POST, saveDnsSettings, nullptr},
         {"/moteur", HTTP_POST, manualMotor, nullptr},
         {"/partitions", HTTP_GET, partitions, nullptr},
         {"/update", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, installPage); }, nullptr},
@@ -505,6 +616,14 @@ void setup() {
         {"/boisurel", HTTP_POST, uploadFirmware, nullptr},
         {"/revenir", HTTP_POST, restorePrevious, nullptr},
     };
+    httpd_handle_t server = nullptr;
+    httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.max_uri_handlers = sizeof(routes) / sizeof(routes[0]);
+    config.stack_size = 8192;
+    config.recv_wait_timeout = 5;
+    config.send_wait_timeout = 5;
+    config.lru_purge_enable = true;
+    if (httpd_start(&server, &config) != ESP_OK) return;
     for (const auto &route : routes) {
         if (httpd_register_uri_handler(server, &route) != ESP_OK) {
             httpd_stop(server);

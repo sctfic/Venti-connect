@@ -6,7 +6,8 @@ static_assert(sizeof(VENTI_BUNDLE_KEY) == 33, "Private distribution key must con
 // Header: VNT1, chip ID, version triplet, big-endian length, 64-bit random prefix.
 // Each block has its own AES-GCM tag, nonce prefix + block counter and header AAD.
 static esp_err_t githubUpdate(httpd_req_t *req) {
-    if (!localAction(req)) return sendText(req, "403 Forbidden", "Origine refusée.");
+    if (const auto *rejection = localActionRejection(req))
+        return sendText(req, "403 Forbidden", rejection->message);
     OtaLock lock;
     if (!lock || motorBusy || restartScheduled || pendingVerification() || !selectedIsRunning())
         return sendText(req, "409 Conflict", "Carte indisponible pour la mise à jour.");

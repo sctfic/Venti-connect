@@ -66,7 +66,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <p class="note">Bouger le curseur démarre le moteur. Chaque nouvelle consigne relance le délai de 30 s. Garde cette page ouverte.</p>
 <div class="buttons"><strong id="remaining">Prêt</strong><button id="stop" type="button" disabled>Arrêter</button><p id="motorMsg" role="status">Vérification de la carte…</p></div></section>
 <section class="box details"><div class="line"><h2>Capteurs et alimentation</h2><small>Valeurs brutes et converties</small></div>
-<dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Ligne 12 V</dt><dd id="aux">—</dd></div>
+<dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Mesure sur GPIO 33</dt><dd id="supplySense">—</dd></div><div><dt>Ligne 12 V</dt><dd id="aux">—</dd></div>
 <div><dt>Entrée GPIO 25</dt><dd id="input">—</dd></div><div><dt>Sous-tension détectée</dt><dd id="low">—</dd></div><div><dt>Commande moteur</dt><dd id="command">—</dd></div><div><dt>Consigne active</dt><dd id="duty">—</dd></div></dl></section>
 <footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">Mesures JSON</a><a href="/partitions">Mémoire</a><a href="/reboot">Redémarrer</a></nav></footer>
 <noscript>Active JavaScript pour afficher les mesures ou ouvre la page Mesures JSON.</noscript>
@@ -87,8 +87,11 @@ function render(m,live){
  rawAndConverted('outside',raw?.thermistance_exterieure,conversion?.exterieur_C,'°C',
                   raw?.thermistance_exterieure===0?'Sonde absente':'');
  const sense=conversion?.gpio33_mV;
- rawAndConverted('supply',raw?.alimentation_principale,conversion?.alimentation_V,'V',
-                 Number.isFinite(sense)?fmt(sense/1000)+' V sur l’entrée ADC · alimentation à étalonner':'');
+ el('supply').textContent=Number.isFinite(conversion?.alimentation_V)?fmt(conversion.alimentation_V)+' V':
+                        Number.isFinite(raw?.alimentation_principale)?'Tension indisponible'+(conversion?.alimentation_etalonnage?'':' · pont diviseur à étalonner'):'—';
+ const supplyRaw=raw?.alimentation_principale;
+ el('supplySense').textContent=Number.isFinite(supplyRaw)?
+  supplyRaw+' points ADC'+(Number.isFinite(sense)&&sense>0?' · '+(sense/1000).toLocaleString('fr-FR',{maximumFractionDigits:3})+' V sur la broche':''):'—';
  el('aux').textContent=raw?.ligne_12V??'—';
  el('input').textContent=m.etat_gpio25??'—';el('low').textContent=m.sous_tension_detectee==null?'—':m.sous_tension_detectee?'Oui':'Non';
  el('command').textContent=m.etat_moteur??'—';el('duty').textContent=Number.isFinite(m.consigne_pct)?m.consigne_pct+' %':'—';
@@ -104,7 +107,10 @@ function render(m,live){
  el('rpm').textContent=(valid?n.toLocaleString('fr-FR'):'—')+' tr/min';
  el('blades').classList.toggle('spin',valid&&n>0);
  const missing=!live?'Connexion interrompue':m.lecture_en_cours?'Première lecture…':'Sonde indisponible';
- sensor('home',m.interieur,missing);sensor('air',m.air_entrant,missing);
+ const sensorStatus=status=>status==='scl_bas'?'Horloge I²C bloquée à l’état bas':
+                           status==='sda_bas'?'Données I²C bloquées à l’état bas':missing;
+ sensor('home',m.interieur,sensorStatus(m.i2c?.['0x44']));
+ sensor('air',m.air_entrant,sensorStatus(m.i2c?.['0x45']));
  sensor('roof',m.exterieur,Number.isFinite(m.exterieur?.temperature_C)?'Sonde extérieure':missing);
  el('fresh').textContent=live?'Relevé à '+new Date().toLocaleTimeString('fr-FR'):'Connexion interrompue';
 }
@@ -183,8 +189,18 @@ main{max-width:620px}.actions{display:grid;gap:14px}.actions h2{font-size:18px}
 <p class="note">Télécharge et vérifie l’application d’origine. Les données et réglages ne sont pas réinstallés.</p>
 <button id="recover" type="button">Restaurer Boisurel depuis GitHub</button></section>
 <details class="box"><summary>Applications déjà en mémoire</summary>
-<button id="stock" type="button">Réutiliser la copie d’origine vérifiée</button>
-<button id="rollback" type="button">Démarrer sur l’application précédente</button></details>
+<p class="note" id="stock-note">Si la carte contient encore la copie d’origine de Boisurel, elle vérifie son empreinte et redémarre dessus. Si la copie est absente, utilise la récupération Boisurel plus haut.</p>
+<button id="stock" type="button" aria-describedby="stock-note">Démarrer Boisurel depuis la mémoire</button>
+<p class="warning" id="rollback-note"><strong>Le retour marque la version active comme invalide pour le démarrage.</strong> La carte choisit une application précédente valide en mémoire. Pour revenir à la version actuelle, tu devras peut-être la réinstaller.</p>
+<button id="rollback" type="button" aria-describedby="rollback-note">Revenir à l’application précédente</button></details>
+<details class="box"><summary>Accès par nom DNS</summary>
+<p class="note">Enregistre ici le nom attribué à la centrale dans ton routeur. Tu peux modifier ce nom quand tu changes de configuration réseau.</p>
+<a id="dns-direct" hidden>Ouvrir cette page à l’adresse IP</a>
+<form id="dns-form" hidden>
+<label for="dns-name">Nom DNS de la centrale</label>
+<input id="dns-name" type="text" placeholder="venti.maison" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+<button id="dns-save" type="submit">Enregistrer le nom DNS</button></form>
+<p id="dns-result" class="note" role="status">Lecture de la configuration…</p></details>
 </div>
 <footer><nav><a href="/partitions">Mémoire</a><a href="https://github.com/sctfic/Venti-connect" rel="noreferrer" target="_blank">Dépôt GitHub</a></nav></footer></main>
 <script>
@@ -195,6 +211,11 @@ const board=')HTML" BUNDLE_NAME R"HTML(', version=')HTML" VENTI_VERSION R"HTML('
 const referenceSize=)HTML" VENTI_STRING(VENTI_REFERENCE_SIZE) R"HTML(;
 const base='https://raw.githubusercontent.com/sctfic/Venti-connect/main/distribution/';
 el('boisurel-section').hidden=board!=='esp32';
+const storedImage=board==='esp32'?'la copie d’origine de Boisurel':'l’image de référence du banc';
+if(board!=='esp32'){
+ el('stock-note').textContent='Si le banc contient encore son image de référence, il vérifie son empreinte et redémarre dessus.';
+ el('stock').textContent='Démarrer l’image de référence du banc';
+}
 
 async function perform(action){
  buttons.forEach(button=>button.disabled=true);
@@ -237,6 +258,35 @@ async function answer(response){
  return text;
 }
 
+async function loadDnsSettings(){
+ const status=el('dns-result');
+ try{
+  const config=JSON.parse(await answer(await fetch('/reseau',{cache:'no-store'})));
+  if(config.ip==='0.0.0.0')throw Error('Adresse IP indisponible.');
+  if(location.hostname===config.ip){
+   el('dns-name').value=config.nom_dns;
+   el('dns-form').hidden=false;
+   status.textContent='';
+  }else{
+   const direct=el('dns-direct');
+   direct.href='http://'+config.ip+'/update';
+   direct.hidden=false;
+   status.textContent=config.nom_dns?'Nom DNS enregistré · '+config.nom_dns:'Aucun nom DNS enregistré.';
+  }
+ }catch(error){status.textContent=error.message||'Configuration DNS indisponible.'}
+}
+
+el('dns-form').onsubmit=async event=>{
+ event.preventDefault();
+ const button=el('dns-save'), status=el('dns-result');
+ button.disabled=true;
+ try{
+  status.textContent=await answer(await fetch('/reseau',{method:'POST',headers:{'X-Venti-DNS':el('dns-name').value.trim()}}));
+ }catch(error){status.textContent=error.message||'Enregistrement indisponible.'}
+ finally{button.disabled=false}
+};
+loadDnsSettings();
+
 async function verifyReference(file,required){
  if(file instanceof Blob ? file.size!==referenceSize : file.byteLength!==referenceSize){
   if(required)throw Error('La taille du fichier Boisurel ne correspond pas à la référence.');
@@ -251,8 +301,13 @@ async function verifyReference(file,required){
 
 async function install(path,file,prompt,replace=false){
  if(!confirm(prompt)){message.textContent='Opération annulée.';return false}
- message.textContent='Installation en cours. Maintiens l’alimentation.';
- message.textContent=await answer(await postImage(path,file,replace));
+ message.textContent=file===undefined?'Demande de redémarrage en cours. Maintiens l’alimentation.':
+                                     'Installation en cours. Maintiens l’alimentation.';
+ const response=await postImage(path,file,replace).catch(error=>{
+  if(path==='/revenir')throw Error('Connexion interrompue. Le redémarrage a peut-être déjà commencé. Rouvre l’accueil pour vérifier l’application active.');
+  throw error;
+ });
+ message.textContent=await answer(response);
  return true;
 }
 
@@ -291,8 +346,9 @@ el('recover').onclick=()=>perform(async()=>{
  await verifyReference(file,true);
  return install('/boisurel',file,'Restaurer l’application Boisurel vérifiée et redémarrer ?');
 });
-el('stock').onclick=()=>perform(()=>install('/boisurel',undefined,'Démarrer sur la copie d’origine vérifiée ?'));
-el('rollback').onclick=()=>perform(()=>install('/revenir',undefined,'Redémarrer sur l’application précédente ?'));
+el('stock').onclick=()=>perform(()=>install('/boisurel',undefined,'Vérifier '+storedImage+' en mémoire et redémarrer dessus ?'));
+el('rollback').onclick=()=>perform(()=>install('/revenir',undefined,
+ 'Revenir à l’application précédente et marquer la version active comme invalide au démarrage ? Tu devras peut-être la réinstaller pour y revenir.'));
 </script></html>)HTML";
 
 #undef VENTI_STRING
