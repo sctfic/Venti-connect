@@ -1,0 +1,14 @@
+/.venti-build/
+/VentiConnect-*/
+/.codex-attachments/
+*.bin
+*.elf
+*.map
+*.local.h
+*.local.txt
+__pycache__/
+/VentiDiagnostic/Apercu-S3.html
+/Sauvegarde-Boisurel/
+/VentiDiagnostic/AccesWifi.local.h
+/VentiDiagnostic/AccesWifi.local.txt
+/VentiDiagnostic/Reseau.local.txt

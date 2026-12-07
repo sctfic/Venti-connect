@@ -1,0 +1,91 @@
+param(
+    [ValidateSet('ESP32', 'ESP32-S3')]
+    [string]$Carte = 'ESP32',
+    [switch]$PointAcces
+)
+
+$ErrorActionPreference = 'Stop'
+$dossierOutils = Join-Path (Split-Path -Parent $PSScriptRoot) '.venti-build'
+$cli = Join-Path $dossierOutils 'cli\arduino-cli.exe'
+if (-not (Test-Path -LiteralPath $cli)) {
+    throw 'Arduino CLI est attendu dans .venti-build\cli.'
+}
+
+$env:ARDUINO_DIRECTORIES_DATA = Join-Path $dossierOutils 'data'
+$env:ARDUINO_DIRECTORIES_DOWNLOADS = Join-Path $dossierOutils 'downloads'
+$env:ARDUINO_DIRECTORIES_USER = Join-Path $dossierOutils 'sketchbook'
+$env:ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS = 'https://espressif.github.io/arduino-esp32/package_esp32_index.json'
+
+$accesWifi = Join-Path $PSScriptRoot 'AccesWifi.local.txt'
+$configuration = Join-Path $PSScriptRoot 'AccesWifi.local.h'
+if (-not (Test-Path -LiteralPath $accesWifi)) {
+    $octets = [byte[]]::new(16)
+    $generateur = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $generateur.GetBytes($octets)
+    } finally {
+        $generateur.Dispose()
+    }
+    $motDePasse = -join ($octets | ForEach-Object { $_.ToString('x2') })
+    Set-Content -LiteralPath $accesWifi -Value $motDePasse -Encoding ascii
+}
+$motDePasse = (Get-Content -LiteralPath $accesWifi -Raw).Trim()
+if ($motDePasse -cnotmatch '^[0-9a-f]{32}$') {
+    throw 'Le fichier AccesWifi.local.txt doit contenir 32 chiffres hexadécimaux.'
+}
+function ConvertTo-CString([string]$Valeur) {
+    $octets = [Text.Encoding]::UTF8.GetBytes($Valeur)
+    $encode = -join ($octets | ForEach-Object { '\x' + $_.ToString('x2') })
+    return '"' + $encode + '"'
+}
+
+$directives = @('#pragma once', ('#define VENTI_ACCESS_KEY ' + (ConvertTo-CString $motDePasse)))
+if ($PointAcces) {
+    $directives += '#define VENTI_DHCP 0'
+} else {
+    $reseau = Join-Path $PSScriptRoot 'Reseau.local.txt'
+    if (-not (Test-Path -LiteralPath $reseau)) {
+        throw 'Créer Reseau.local.txt avec le nom du Wi-Fi sur la première ligne et la clé sur la deuxième.'
+    }
+    $lignes = [IO.File]::ReadAllLines($reseau)
+    if ($lignes.Count -ne 2 -or $lignes[0] -eq 'RESEAU_A_COMPLETER' -or $lignes[1] -eq 'CLE_A_COMPLETER') {
+        throw 'Renseigner le nom du Wi-Fi et la clé dans Reseau.local.txt.'
+    }
+    $longueurNom = [Text.Encoding]::UTF8.GetByteCount($lignes[0])
+    if ($longueurNom -lt 1 -or $longueurNom -gt 32 -or $lignes[1] -cnotmatch '^[\x20-\x7e]{8,63}$') {
+        throw 'Le nom du Wi-Fi doit tenir dans 32 octets et sa clé WPA doit compter de 8 à 63 caractères imprimables.'
+    }
+    $directives += '#define VENTI_DHCP 1',
+        ('#define VENTI_WIFI_SSID ' + (ConvertTo-CString $lignes[0])),
+        ('#define VENTI_WIFI_PASSWORD ' + (ConvertTo-CString $lignes[1]))
+}
+Set-Content -LiteralPath $configuration -Value $directives -Encoding ascii
+
+$optionsFlash = @('--build-property', 'compiler.c.elf.extra_flags=-Wl,--wrap=nvs_flash_init')
+if ($Carte -eq 'ESP32-S3') {
+    $carteArduino = 'esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=default'
+    $nomImage = 'VentiDiagnostic-banc.esp32s3.bin'
+} else {
+    $carteArduino = 'esp32:esp32:esp32:FlashSize=8M,PartitionScheme=default,FlashMode=qout,FlashFreq=40'
+    # The Arduino 2.0.17 QOUT menu otherwise emits a DOUT application.
+    $optionsFlash += @('--build-property', 'build.flash_mode=qout')
+    $nomImage = 'VentiDiagnostic.esp32.bin'
+}
+
+$variant = if ($PointAcces) { $Carte + '-PointAcces' } else { $Carte + '-DHCP' }
+$sortie = Join-Path $dossierOutils $variant
+$compilation = Join-Path $dossierOutils ('compile-' + $variant)
+New-Item -ItemType Directory -Force -Path $sortie | Out-Null
+& $cli compile --fqbn $carteArduino @optionsFlash --build-path $compilation --output-dir $sortie $PSScriptRoot
+if ($LASTEXITCODE -ne 0) { throw 'Échec de la compilation.' }
+
+$image = Join-Path $sortie $nomImage
+$bytes = [IO.File]::ReadAllBytes((Join-Path $sortie 'VentiDiagnostic.ino.bin'))
+if ($Carte -eq 'ESP32') {
+    if ($bytes[0] -ne 0xe9 -or $bytes[2] -ne 1 -or $bytes[3] -ne 0x30 -or [BitConverter]::ToUInt16($bytes, 12) -ne 0) {
+        throw 'En-tête inattendu pour la centrale ESP32 QOUT 40 MHz 8 Mio.'
+    }
+}
+Copy-Item -LiteralPath (Join-Path $sortie 'VentiDiagnostic.ino.bin') -Destination $image -Force
+Get-Item -LiteralPath $image | Select-Object FullName, Length
+Get-FileHash -LiteralPath $image -Algorithm SHA256 | Select-Object Hash
