@@ -9,6 +9,12 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.4.20
+
+L’accueil utilise `/api/mesures/details?vue=accueil`, qui omet les journaux lourds et lit les entrées analogiques échantillonnées en arrière-plan. Après des erreurs de lecture, la page conserve les dernières valeurs avec l’indication « Connexion interrompue » et espace les nouvelles tentatives hors essai moteur. Le diagnostic complet reste sur `/api/mesures/details`.
+
+Le serveur HTTP est lancé avant l’initialisation Bluetooth. Sur l’ESP32 natif, le Bluetooth démarre après dix secondes avec une adresse IP disponible. `/api/update/status` expose l’identifiant du démarrage, sa durée, la raison du dernier redémarrage ESP-IDF, la mémoire et la marge de pile HTTP. Les messages du port série à 115 200 bauds permettent de situer une panne entre le démarrage du serveur et l’initialisation BLE.
+
 ## Version 0.4.19
 
 La page `/historique` aligne sur 72 h les séries météo de Probe et celles de la centrale. La centrale enregistre en mémoire les températures, les humidités disponibles et le régime maximal mesuré par tranche de cinq minutes. Son historique commence à l’installation et repart à zéro au redémarrage. Le graphique Probe utilise le dernier appel groupé et permet d’ouvrir les graphiques de la station.

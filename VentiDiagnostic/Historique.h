@@ -49,7 +49,7 @@ static LocalHistoryPoint readLocalClimate() {
     point.humidityInside = historyValue(insideHumidity);
     point.intake = historyValue(freshI2c ? intake.temperature : NAN);
     point.humidityIntake = historyValue(freshI2c ? intake.humidity : NAN);
-    point.panel = historyValue(thermistorCelsius(readingAdc(32), -15.0, 135.0));
+    point.panel = historyValue(thermistorCelsius(dashboardAnalog().panel, -15.0, 135.0));
     return point;
 }
 

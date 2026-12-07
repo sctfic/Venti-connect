@@ -232,11 +232,21 @@ function render(m,live){
  el('fresh').textContent=live?'Relevé à '+new Date().toLocaleTimeString('fr-FR'):'Connexion interrompue';
 }
 let active=false,errorShown=false,pulse=0,busy=false,refreshTimer=0,reading=false,began=0,queued=false,debounce=0,epoch=0;
+let lastMeasures={},failedReads=0;
 async function refresh(){
  if(reading)return;reading=true;clearTimeout(refreshTimer);
  const c=new AbortController(),timer=setTimeout(()=>c.abort(),8000);
- try{const r=await fetch('/api/mesures/details',{cache:'no-store',signal:c.signal});if(!r.ok)throw Error();render(await r.json(),true)}
- catch{render({},false)}finally{reading=false;clearTimeout(timer);refreshTimer=setTimeout(refresh,active?950:5000)}
+ try{
+  const r=await fetch('/api/mesures/details?vue=accueil',{cache:'no-store',signal:c.signal});
+  if(!r.ok)throw Error();
+  const measures=await r.json();
+  render(measures,true);lastMeasures=measures;failedReads=0;
+ }catch{
+  failedReads=Math.min(failedReads+1,3);render(lastMeasures,false);
+ }finally{
+  reading=false;clearTimeout(timer);
+  refreshTimer=setTimeout(refresh,active?950:5000*(failedReads?2**(failedReads-1):1));
+ }
 }
 const slider=el('slider');
 function sendMotor(cmd){return fetch('/moteur',{method:'POST',headers:{'X-Venti-Motor':cmd},keepalive:cmd==='stop',signal:AbortSignal.timeout(4000)})}

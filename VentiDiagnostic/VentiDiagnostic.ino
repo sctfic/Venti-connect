@@ -3,6 +3,7 @@
 #include <atomic>
 #include <driver/pcnt.h>
 #include <esp_app_format.h>
+#include <esp_heap_caps.h>
 #include <esp_http_server.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
@@ -20,7 +21,7 @@ struct LocalActionRejection {
 };
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.19"
+#define VENTI_VERSION "0.4.20"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -93,6 +94,30 @@ static unsigned readingAdc(uint8_t pin) {
     unsigned sum = 0;
     for (unsigned index = 0; index < samples; ++index) sum += analogRead(pin);
     return (sum + samples / 2) / samples;
+}
+
+struct AnalogSnapshot {
+    unsigned panel, outside, supply, rail, supplyMv, railMv;
+};
+
+static AnalogSnapshot dashboardAnalog();
+static AnalogSnapshot lastAnalog;
+static portMUX_TYPE analogLock = portMUX_INITIALIZER_UNLOCKED;
+
+static void sampleDashboardAnalog() {
+    const unsigned panel = readingAdc(32), outside = readingAdc(35);
+    const unsigned supply = readingAdc(33), rail = readingAdc(34);
+    const AnalogSnapshot sample{panel, outside, supply, rail, analogReadMilliVolts(33), railPinMilliVolts(rail)};
+    portENTER_CRITICAL(&analogLock);
+    lastAnalog = sample;
+    portEXIT_CRITICAL(&analogLock);
+}
+
+static AnalogSnapshot dashboardAnalog() {
+    portENTER_CRITICAL(&analogLock);
+    const AnalogSnapshot sample = lastAnalog;
+    portEXIT_CRITICAL(&analogLock);
+    return sample;
 }
 #endif
 
@@ -195,9 +220,14 @@ static esp_err_t lowSupply(httpd_req_t *request) {
 }
 
 static esp_err_t updateStatus(httpd_req_t *request) {
-    char json[112];
-    snprintf(json, sizeof(json), "{\"demarrage\":\"%s\",\"version\":\"%s\",\"redemarrage\":%s}",
-             otaBootId, VENTI_VERSION, restartScheduled ? "true" : "false");
+    char json[360];
+    snprintf(json, sizeof(json), "{\"demarrage\":\"%s\",\"version\":\"%s\",\"redemarrage\":%s,"
+             "\"raison_reinitialisation\":%d,\"age_demarrage_s\":%llu,\"memoire_libre_octets\":%u,"
+             "\"memoire_min_octets\":%u,\"bloc_libre_max_octets\":%u,\"pile_http_disponible_octets\":%u}",
+             otaBootId, VENTI_VERSION, restartScheduled ? "true" : "false", int(esp_reset_reason()),
+             static_cast<unsigned long long>(esp_timer_get_time() / 1000000), unsigned(esp_get_free_heap_size()),
+             unsigned(esp_get_minimum_free_heap_size()), unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
+             unsigned(uxTaskGetStackHighWaterMark(nullptr)));
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "application/json");
     return httpd_resp_sendstr(request, json);
@@ -426,6 +456,9 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "application/json");
 #if CONFIG_IDF_TARGET_ESP32
+    char query[32];
+    const bool dashboard = httpd_req_get_url_query_str(request, query, sizeof(query)) == ESP_OK &&
+                           strcmp(query, "vue=accueil") == 0;
     char inside[96], intake[96], json[1200];
     portENTER_CRITICAL(&sampleLock);
     const unsigned long measured = lastSampleTime;
@@ -433,7 +466,7 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     const SensorDiagnostic result44 = last44, result45 = last45;
     const SensorInitialization init44 = lastInit44, init45 = lastInit45;
     SensorBusRun busRuns[sensorProfileCount];
-    memcpy(busRuns, lastBusRuns, sizeof(busRuns));
+    if (!dashboard) memcpy(busRuns, lastBusRuns, sizeof(busRuns));
     const auto profile = sensorProfiles[lastProfile];
     const int sda = lastSda, scl = lastScl;
     const int releasedSda = lastReleasedSda, releasedScl = lastReleasedScl;
@@ -447,10 +480,9 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     formatSensor(inside, sizeof(inside), freshI2c ? insideMeasurement : SensorValues{});
     formatSensor(intake, sizeof(intake), freshI2c ? intakeMeasurement : SensorValues{});
     const bool waiting = sensorTaskStarted && !measured && now - sensorPowerOn < 15000UL;
-    const unsigned panel = readingAdc(32), outside = readingAdc(35);
-    const unsigned supply = readingAdc(33), rail = readingAdc(34);
-    const unsigned supplySenseMv = analogReadMilliVolts(33);
-    const unsigned railSenseMv = railPinMilliVolts(rail);
+    const auto adc = dashboardAnalog();
+    const unsigned panel = adc.panel, outside = adc.outside, supply = adc.supply, rail = adc.rail;
+    const unsigned supplySenseMv = adc.supplyMv, railSenseMv = adc.railMv;
     const int gpio25 = digitalRead(25);
     char speed[16] = "null", panelC[16], outsideC[16], supplyV[16], roof[48] = "null";
     char railV[16], railPinMv[12] = "null";
@@ -478,7 +510,7 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
              "\"gpio_sda\":%d,\"gpio_scl\":%d,\"gpio12_configure_bas\":%s,"
              "\"sda_repos\":%d,\"scl_repos\":%d,\"numero\":%lu,\"fin_ms_depuis_demarrage\":%lu,"
              "\"sda_avant_wire\":%d,\"scl_avant_wire\":%d,"
-             "\"duree_ms\":%lu,\"detail\":{\"0x44\":",
+             "\"duree_ms\":%lu",
              inside, intake, roof, waiting ? "true" : "false", panel, outside, supply, rail,
              panelC, outsideC, supplyV, supplySenseMv, mainDividerRatio > 0 ? "true" : "false",
              railV, railPinMv, railDividerRatio > 0 ? "true" : "false",
@@ -492,24 +524,27 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     if (length < 0 || size_t(length) >= sizeof(json))
         return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK) return ESP_FAIL;
-    formatSensorDiagnostic(json, sizeof(json), result44);
-    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
-        httpd_resp_sendstr_chunk(request, ",\"0x45\":") != ESP_OK) return ESP_FAIL;
-    formatSensorDiagnostic(json, sizeof(json), result45);
-    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
-        httpd_resp_sendstr_chunk(request, "},\"initialisation_sht\":{\"0x44\":") != ESP_OK) return ESP_FAIL;
-    formatSensorInitialization(json, sizeof(json), init44);
-    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
-        httpd_resp_sendstr_chunk(request, ",\"0x45\":") != ESP_OK) return ESP_FAIL;
-    formatSensorInitialization(json, sizeof(json), init45);
-    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
-        httpd_resp_sendstr_chunk(request, "},\"profils\":") != ESP_OK) return ESP_FAIL;
-    formatSensorBusRuns(json, sizeof(json), busRuns);
-    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
-        httpd_resp_sendstr_chunk(request, "},\"journal_moteur\":") != ESP_OK) return ESP_FAIL;
-    formatMotorLog(json, sizeof(json));
-    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
-        httpd_resp_sendstr_chunk(request, ",\"radio\":") != ESP_OK) return ESP_FAIL;
+    if (!dashboard) {
+        if (httpd_resp_sendstr_chunk(request, ",\"detail\":{\"0x44\":") != ESP_OK) return ESP_FAIL;
+        formatSensorDiagnostic(json, sizeof(json), result44);
+        if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+            httpd_resp_sendstr_chunk(request, ",\"0x45\":") != ESP_OK) return ESP_FAIL;
+        formatSensorDiagnostic(json, sizeof(json), result45);
+        if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+            httpd_resp_sendstr_chunk(request, "},\"initialisation_sht\":{\"0x44\":") != ESP_OK) return ESP_FAIL;
+        formatSensorInitialization(json, sizeof(json), init44);
+        if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+            httpd_resp_sendstr_chunk(request, ",\"0x45\":") != ESP_OK) return ESP_FAIL;
+        formatSensorInitialization(json, sizeof(json), init45);
+        if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+            httpd_resp_sendstr_chunk(request, "},\"profils\":") != ESP_OK) return ESP_FAIL;
+        formatSensorBusRuns(json, sizeof(json), busRuns);
+        if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+            httpd_resp_sendstr_chunk(request, "},\"journal_moteur\":") != ESP_OK) return ESP_FAIL;
+        formatMotorLog(json, sizeof(json));
+        if (httpd_resp_sendstr_chunk(request, json) != ESP_OK) return ESP_FAIL;
+    } else if (httpd_resp_sendstr_chunk(request, "}") != ESP_OK) return ESP_FAIL;
+    if (httpd_resp_sendstr_chunk(request, ",\"radio\":") != ESP_OK) return ESP_FAIL;
     formatRadioStatus(json, sizeof(json));
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
         httpd_resp_sendstr_chunk(request, ",\"probe\":") != ESP_OK) return ESP_FAIL;
@@ -559,15 +594,16 @@ static esp_err_t partitions(httpd_req_t *request) {
 }
 
 void setup() {
-#if CONFIG_IDF_TARGET_ESP32S3
     Serial.begin(115200);
-#else
+    Serial.printf("VentiDiagnostic %s - reset %d\n", VENTI_VERSION, int(esp_reset_reason()));
+#if CONFIG_IDF_TARGET_ESP32
     motorIdleConfigured = configureMotorIdle();
     pinMode(25, INPUT);
     sensorPowerPinConfigured = setIdleOutput(GPIO_NUM_12, 0);
     sensorPowerOn = millis();
     analogReadResolution(12);
     analogSetAttenuation(ADC_11db);
+    sampleDashboardAnalog();
     tachometerReady = startTachometer();
     prepareMotorTest();
     readRadioName();
@@ -639,10 +675,10 @@ void setup() {
         }
     }
     otaRoutesReady = true;
+    Serial.printf("Serveur HTTP pret - RAM libre %u octets\n", unsigned(esp_get_free_heap_size()));
     acceptBootWhenReady();
 #if CONFIG_IDF_TARGET_ESP32
     sensorTaskStarted = xTaskCreate(sensorWorker, "venti-i2c", 4096, nullptr, 1, nullptr) == pdPASS;
-    startRadioReceiver();
 #endif
 #if CONFIG_IDF_TARGET_ESP32S3
     Serial.println("VentiDiagnostic prêt. Commande USB i pour afficher l’adresse IPv4.");
@@ -699,6 +735,23 @@ static void benchRequest(char command, size_t imageLength) {
 void loop() {
     acceptBootWhenReady();
 #if CONFIG_IDF_TARGET_ESP32
+    static unsigned long lastAnalogAt, wifiReadyAt;
+    static bool radioStarted;
+    const unsigned long now = millis();
+    if (now - lastAnalogAt >= 1000) {
+        lastAnalogAt = now;
+        sampleDashboardAnalog();
+    }
+    if (!radioStarted) {
+        if (!webAddress()) wifiReadyAt = 0;
+        else if (!wifiReadyAt) wifiReadyAt = now;
+        else if (now - wifiReadyAt >= 10000) {
+            radioStarted = true;
+            Serial.printf("Demarrage BLE - RAM libre %u octets\n", unsigned(esp_get_free_heap_size()));
+            startRadioReceiver();
+            Serial.printf("Retour initialisation BLE - RAM libre %u octets\n", unsigned(esp_get_free_heap_size()));
+        }
+    }
     pollRadioReceiver();
     sampleLocalHistory();
 #endif
