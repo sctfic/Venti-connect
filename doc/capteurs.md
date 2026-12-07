@@ -14,7 +14,7 @@
 
 Les adresses I²C sont exprimées sur **7 bits**. Avec Arduino Wire, passer directement `0x44` ou `0x45`. Boisurel utilise un seul bus `Wire`, avec SDA sur GPIO 21 et SCL sur GPIO 22. Le démarrage met GPIO 12 en sortie au niveau bas, attend 3 000 ms, puis appelle l’équivalent de `Wire.begin(21, 22, 0)`. Le pilote choisit alors sa fréquence par défaut de 100 kHz. L’objet Wire initialise son délai de transaction à 50 ms.
 
-Dans la branche SHT3x, le pilote Boisurel vérifie que le périphérique répond, envoie une réinitialisation logicielle `30 A2`, attend 10 ms, puis demande le registre d’état avec `F3 2D`. Cette initialisation est utilisée pour le SHT à `0x45` et pour la branche SHT3x à `0x44`. Le diagnostic envoie directement les commandes de mesure et s’appuie sur leur réponse pour identifier la famille de la sonde `0x44`.
+Dans la branche SHT3x, le pilote Boisurel vérifie que le périphérique répond, envoie une réinitialisation logicielle `30 A2`, attend 10 ms, puis demande le registre d’état avec `F3 2D`. Cette initialisation est utilisée pour le SHT à `0x45` et pour la branche SHT3x à `0x44`. Le diagnostic 0.4.10 reprend cette séquence pour les deux adresses et contrôle le CRC du registre d’état avant d’utiliser les commandes de mesure SHT3x.
 
 Le marquage rapporté sur la sonde distante concorde avec le [prolongateur I²C P82B715 de Texas Instruments](https://www.ti.com/lit/ds/symlink/p82b715.pdf). Ce composant est transparent pour l’adressage. La longueur du câble à elle seule ne permet pas de déduire une liaison RS-485. La fonction de chaque conducteur et la tension sur le câble ne sont pas établies.
 
@@ -27,9 +27,9 @@ Le marquage rapporté sur la sonde distante concorde avec le [prolongateur I²C 
 
 | Chemin | Octets envoyés | Usage |
 |---|---|---|
-| SHT3x identifié | `24 00` | Mesure unique haute répétabilité sans étirement de l’horloge. En 0.4.2, utilisée sur `0x45` et sur `0x44` après identification SHT3x. |
-| SHT3x sur `0x44` | `2C 06` | Variante haute répétabilité avec étirement de l’horloge. Utilisée en repli pour reconnaître le SHT3x intérieur. |
-| SHT4x sur `0x44` | `FD` | Première tentative tant que la famille de la sonde intérieure est inconnue. Une adresse seule ne suffit pas à reconnaître la famille. |
+| SHT3x identifié | `24 00` | Mesure unique haute répétabilité sans étirement de l’horloge. |
+| SHT3x identifié, en repli | `2C 06` | Variante haute répétabilité avec étirement de l’horloge, tentée si l’écriture de `24 00` a réussi et que la réponse ne peut pas être validée. |
+| Sonde qui acquitte sans statut SHT3x valide | `FD` | Commande de mesure SHT4x conservée en repli. La réponse doit passer les deux CRC. |
 
 Sur une sonde de famille inconnue, éviter d’envoyer `24` seul. Cette commande a une autre fonction sur des SHT4x et peut activer leur chauffage.
 
@@ -88,8 +88,16 @@ La 0.4.2 reprend le délai de transaction de 50 ms. Elle conserve les champs `i2
 
 Depuis la 0.4.3, `/api/mesures`, `/mesures` et `/mesure` renvoient le même JSON. La section `i2c` contient le numéro et l’horodatage du dernier échantillonnage, sa durée, les niveaux au repos et les étapes de chaque tentative. Les temps sont mesurés en millisecondes depuis le démarrage ou sous forme de durée. Pour chaque commande, le journal indique le résultat de l’écriture, sa durée, la durée de lecture, le nombre d’octets reçus et le résultat des deux CRC. Pour un CRC, `-1` indique l’absence de contrôle, `0` un échec et `1` une réussite.
 
-Depuis la 0.4.5, `i2c.initialise` indique si le bus était ouvert pour le dernier cycle. `i2c.hz` donne la fréquence demandée et `i2c.hz_configures` celle rapportée par le pilote. Cette dernière vaut `null` avant la première lecture ou en cas d’échec de l’initialisation. Le diagnostic demande 100 kHz au démarrage et alterne entre 100 et 50 kHz après deux cycles consécutifs où les deux sondes échouent.
+Depuis la 0.4.5, `i2c.initialise` indique si le bus était ouvert pour le dernier cycle. `i2c.hz` donne la fréquence demandée et `i2c.hz_configures` celle rapportée par le pilote. Cette dernière vaut `null` avant la première lecture ou en cas d’échec de l’initialisation. Le diagnostic demandait 100 kHz au démarrage et alternait entre 100 et 50 kHz après deux échecs des deux sondes. La 0.4.10 élargit ces essais aux deux affectations de broches.
 
 Sur la centrale, le relevé du 7 décembre a donné SDA à 1 et SCL à 0 avant les transactions. Les deux écritures ont échoué après environ une seconde, sans atteindre la lecture ni le contrôle CRC. Une horloge basse au repos dirige le diagnostic vers le bus commun. Ce relevé ne permet pas de localiser l’origine du niveau bas.
 
 Depuis la 0.4.6, `sda_avant_wire` et `scl_avant_wire` donnent les derniers niveaux mesurés avant l’ouverture de Wire, avec les broches de l’ESP32 en entrée et leurs rappels internes activés. Un niveau bas au repos interrompt le cycle avant l’envoi des commandes et donne `scl_bas` ou `sda_bas` sur les deux adresses. L’accueil affiche alors la ligne concernée. La valeur `-1` indique un niveau indisponible.
+
+## Protocole de test depuis la 0.4.10
+
+1. Au démarrage, le diagnostic configure GPIO 12 en sortie basse comme Boisurel et attend au moins trois secondes. `i2c.gpio12_configure_bas` indique le résultat de la configuration logicielle. La recherche d’appels directs dans Boisurel n’a trouvé que la configuration à `0x400e19ad` et la mise à zéro à `0x400e19c1`. La fonction matérielle de la broche reste à identifier. Elle peut fixer une entrée de la carte, éventuellement `ADDR` si cette piste existe. Identifier la piste et mesurer `VDD` par rapport à `VSS` sur chaque sonde permet de vérifier le lien avec leur alimentation. [Broches de démarrage de l’ESP32](https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html)
+2. À chaque nouveau profil, le diagnostic mesure les lignes avec les sorties relâchées. Si SDA est basse et SCL haute, il tente une seule récupération par profil au cours du démarrage, avec au plus neuf impulsions en drain ouvert, puis mesure à nouveau. Quand SCL reste basse, aucune impulsion n’est possible et le profil s’arrête avant l’envoi de l’adresse. [Spécification I²C de NXP, § 3.1.16](https://www.nxp.com/docs/en/user-guide/UM10204.pdf)
+3. Le diagnostic commence avec SDA 21 et SCL 22 à 100 kHz. Après deux cycles consécutifs où les deux sondes sont indisponibles, il essaie le même brochage à 50 kHz, puis SDA 22 et SCL 21 à 100 et 50 kHz. Une lecture valide suffit à conserver le profil et à poursuivre les essais sur l’autre adresse. Sensirion prévoit `0x44` avec `ADDR` bas et `0x45` avec `ADDR` haut. [Fiche Sensirion SHT3x-DIS](https://sensirion.com/media/documents/213E6A3B/63A5A569/Datasheet_SHT3x_DIS.pdf)
+4. Pour chaque adresse le diagnostic vérifie d’abord l’acquittement avec une écriture sans données, puis tente le reset et le registre d’état SHT3x. `i2c.initialisation_sht` donne les codes et le nombre d’octets du statut. Pour `code_adresse`, `0` indique un acquittement, `2` un refus, `5` un délai dépassé et `-1` un essai non lancé. Le champ `i2c.detail` décrit ensuite les commandes de mesure et leurs CRC.
+5. Attendre la fin du balayage si les deux sondes restent silencieuses, puis lire `i2c.profils` dans `/api/mesures`. Chaque profil conserve les niveaux avant et après récupération, le nombre d’impulsions et le dernier résultat par adresse. `lu_44` et `lu_45` indiquent qu’une lecture avec CRC valide a réussi au moins une fois avec ce profil. Si une seule adresse acquitte, isoler les sondes une par une hors tension permet de vérifier si elles partagent par erreur la même adresse. Si la même broche physique reste basse dans les deux affectations, le relevé situe la ligne à contrôler sans localiser le composant en cause.

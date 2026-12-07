@@ -31,13 +31,10 @@ static unsigned railPinMilliVolts(unsigned raw) {
     return mv >= 150 && mv <= 2450 ? mv : 0;
 }
 
-static double railVoltage(unsigned senseMv) {
-    if (!senseMv) return NAN;
-    if (railDividerRatio > 0) return senseMv * railDividerRatio / 1000.0;
-
-    // Boisurel reported 12V1144 on this board with the rail on. Assume nominal 12 V at that point.
-    static const unsigned nominalSenseMv = railPinMilliVolts(1144);
-    return nominalSenseMv ? 12.0 * senseMv / nominalSenseMv : NAN;
+static double railVoltage(unsigned raw, unsigned senseMv) {
+    if (railDividerRatio > 0) return senseMv ? senseMv * railDividerRatio / 1000.0 : NAN;
+    // Interpret the raw 12V field as centivolts until the divider is measured.
+    return raw < 4095 ? raw / 100.0 : NAN;
 }
 
 // Stock curves at 0x400dae2c and 0x400db13c use the same constants.

@@ -93,9 +93,10 @@ function render(m,live){
  el('supplySense').textContent=Number.isFinite(supplyRaw)?
   supplyRaw+' points ADC'+(Number.isFinite(sense)&&sense>0?' · '+(sense/1000).toLocaleString('fr-FR',{maximumFractionDigits:3})+' V sur la broche':''):'—';
  const rail=conversion?.ligne_12V_V, railRaw=raw?.ligne_12V;
- el('aux').textContent=Number.isFinite(rail)?(conversion.ligne_12V_etalonnage?'':'≈ ')+fmt(rail)+' V':'—';
+ el('aux').textContent=Number.isFinite(rail)?(conversion.ligne_12V_etalonnage?'':'≈ ')+
+  rail.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' V':'—';
  el('auxRaw').textContent=Number.isFinite(railRaw)?railRaw+' points ADC'+
-  (conversion?.gpio34_mV===null?' · hors plage mesurable':''):'';
+  (!Number.isFinite(rail)&&conversion?.gpio34_mV===null?' · hors plage mesurable':''):'';
  el('input').textContent=m.etat_gpio25??'—';el('low').textContent=m.sous_tension_detectee==null?'—':m.sous_tension_detectee?'Oui':'Non';
  el('command').textContent=m.etat_moteur??'—';el('duty').textContent=Number.isFinite(m.consigne_pct)?m.consigne_pct+' %':'—';
  const available=typeof m.essai_moteur==='boolean';
@@ -113,8 +114,9 @@ function render(m,live){
  blades.style.setProperty('--fan-turn',secondsPerTurn+'s');
  blades.classList.toggle('spin',valid&&n>0);
  const missing=!live?'Connexion interrompue':m.lecture_en_cours?'Première lecture…':'Sonde indisponible';
- const sensorStatus=status=>status==='scl_bas'?'Horloge I²C bloquée à l’état bas':
-                           status==='sda_bas'?'Données I²C bloquées à l’état bas':missing;
+ const sensorStatus=status=>status==='scl_bas'?'Horloge I²C bloquée à l’état bas'+(m.i2c.gpio_scl?' · GPIO '+m.i2c.gpio_scl:''):
+                           status==='sda_bas'?'Données I²C bloquées à l’état bas'+(m.i2c.gpio_sda?' · GPIO '+m.i2c.gpio_sda:''):
+                           status==='nack'?'Aucun acquittement à cette adresse':missing;
  sensor('home',m.interieur,sensorStatus(m.i2c?.['0x44']));
  sensor('air',m.air_entrant,sensorStatus(m.i2c?.['0x45']));
  sensor('roof',m.exterieur,Number.isFinite(m.exterieur?.temperature_C)?'Sonde extérieure':missing);

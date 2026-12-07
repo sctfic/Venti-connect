@@ -18,7 +18,7 @@ struct LocalActionRejection {
 };
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.9"
+#define VENTI_VERSION "0.4.10"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -390,6 +390,10 @@ static esp_err_t measures(httpd_req_t *request) {
     const unsigned long measured = lastSampleTime;
     const unsigned long sequence = sampleSequence, duration = lastSampleDuration;
     const SensorDiagnostic result44 = last44, result45 = last45;
+    const SensorInitialization init44 = lastInit44, init45 = lastInit45;
+    SensorBusRun busRuns[sensorProfileCount];
+    memcpy(busRuns, lastBusRuns, sizeof(busRuns));
+    const auto profile = sensorProfiles[lastProfile];
     const int sda = lastSda, scl = lastScl;
     const int releasedSda = lastReleasedSda, releasedScl = lastReleasedScl;
     const uint32_t frequency = lastFrequency, configuredFrequency = lastConfiguredFrequency;
@@ -423,7 +427,7 @@ static esp_err_t measures(httpd_req_t *request) {
     const double mainVolts = supply && supply < 4095 && supplySenseMv && mainDividerRatio
         ? supplySenseMv * mainDividerRatio / 1000.0 : NAN;
     formatAnalogNumber(supplyV, sizeof(supplyV), mainVolts);
-    formatAnalogNumber(railV, sizeof(railV), railVoltage(railSenseMv));
+    formatAnalogNumber(railV, sizeof(railV), railVoltage(rail, railSenseMv));
     const int length = snprintf(json, sizeof(json),
              "{\"interieur\":%s,\"air_entrant\":%s,\"exterieur\":%s,\"lecture_en_cours\":%s,"
              "\"adc_brut_12_bits\":{\"thermistance_panneau\":%u,\"thermistance_exterieure\":%u,"
@@ -434,6 +438,7 @@ static esp_err_t measures(httpd_req_t *request) {
              "\"essai_moteur\":%s,\"consigne_pct\":%u,\"reste_essai_s\":%u,\"etat_moteur\":\"%s\","
              "\"i2c\":{\"hz\":%u,\"0x44\":\"%s\",\"0x45\":\"%s\",\"age_ms\":%lu,\"timeout_ms\":%u,"
              "\"initialise\":%s,\"hz_configures\":%s,"
+             "\"gpio_sda\":%d,\"gpio_scl\":%d,\"gpio12_configure_bas\":%s,"
              "\"sda_repos\":%d,\"scl_repos\":%d,\"numero\":%lu,\"fin_ms_depuis_demarrage\":%lu,"
              "\"sda_avant_wire\":%d,\"scl_avant_wire\":%d,"
              "\"duree_ms\":%lu,\"detail\":{\"0x44\":",
@@ -445,6 +450,7 @@ static esp_err_t measures(httpd_req_t *request) {
              motorBusy ? "true" : "false", motorPercent.load(), secondsLeft(), motorStatus.load(),
              unsigned(frequency), result44.last().status, result45.last().status, age, unsigned(sensorTimeoutMs),
              busInitialized ? "true" : "false", configuredHz,
+             int(profile.sda), int(profile.scl), sensorPowerPinConfigured ? "true" : "false",
              sda, scl, sequence, measured, releasedSda, releasedScl, duration);
     if (length < 0 || size_t(length) >= sizeof(json))
         return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
@@ -454,7 +460,16 @@ static esp_err_t measures(httpd_req_t *request) {
         httpd_resp_sendstr_chunk(request, ",\"0x45\":") != ESP_OK) return ESP_FAIL;
     formatSensorDiagnostic(json, sizeof(json), result45);
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
-        httpd_resp_sendstr_chunk(request, "}},\"journal_moteur\":") != ESP_OK) return ESP_FAIL;
+        httpd_resp_sendstr_chunk(request, "},\"initialisation_sht\":{\"0x44\":") != ESP_OK) return ESP_FAIL;
+    formatSensorInitialization(json, sizeof(json), init44);
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, ",\"0x45\":") != ESP_OK) return ESP_FAIL;
+    formatSensorInitialization(json, sizeof(json), init45);
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, "},\"profils\":") != ESP_OK) return ESP_FAIL;
+    formatSensorBusRuns(json, sizeof(json), busRuns);
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, "},\"journal_moteur\":") != ESP_OK) return ESP_FAIL;
     formatMotorLog(json, sizeof(json));
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
         httpd_resp_sendstr_chunk(request, "}") != ESP_OK) return ESP_FAIL;
@@ -503,7 +518,7 @@ void setup() {
 #else
     motorIdleConfigured = configureMotorIdle();
     pinMode(25, INPUT);
-    setIdleOutput(GPIO_NUM_12, 0);
+    sensorPowerPinConfigured = setIdleOutput(GPIO_NUM_12, 0);
     sensorPowerOn = millis();
     analogReadResolution(12);
     analogSetAttenuation(ADC_11db);

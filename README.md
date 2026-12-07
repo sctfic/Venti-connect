@@ -7,6 +7,11 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Schéma fonctionnel, broches et partitions](doc/README.md)
 - [Sondes, adresses I²C et décodage des mesures](doc/capteurs.md)
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
+- [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
+
+## Version 0.4.10
+
+Le diagnostic SHT31 teste `0x44` et `0x45`, initialise chaque sonde qui répond et montre le résultat de chaque étape. Il compare le brochage d’origine et la permutation de SDA/SCL à 100 et 50 kHz si les deux sondes restent indisponibles. Voir le [protocole de test](doc/capteurs.md#protocole-de-test-depuis-la-0410). Le rail 12 V est lu en centièmes de volt tant que son rapport de pont n’est pas renseigné.
 
 ## Version 0.4.9
 
