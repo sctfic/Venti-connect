@@ -6,7 +6,6 @@
 #include <esp_http_server.h>
 #include <esp_ota_ops.h>
 #include <esp_timer.h>
-#include <nvs.h>
 #include "AccesWifi.local.h"
 #include "Retour.h"
 #include "Centrale.h"
@@ -19,7 +18,7 @@ struct LocalActionRejection {
 };
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.6"
+#define VENTI_VERSION "0.4.7"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -118,84 +117,42 @@ static IPAddress webAddress() {
     return VENTI_DHCP ? WiFi.localIP() : WiFi.softAPIP();
 }
 
-static constexpr size_t dnsNameCapacity = 254;
-static char trustedDns[dnsNameCapacity];
-
-static bool normalizeDnsName(char *name) {
-    size_t length = strlen(name);
-    if (length && name[length - 1] == '.') name[--length] = '\0';
-    if (!length || length >= dnsNameCapacity) return false;
-    size_t labelLength = 0;
-    bool labelHasLetter = false;
-    for (size_t i = 0; i < length; ++i) {
-        char &c = name[i];
-        if (c == '.') {
-            if (!labelLength || name[i - 1] == '-') return false;
-            labelLength = 0;
-            labelHasLetter = false;
-            continue;
-        }
-        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
-        const bool letter = c >= 'a' && c <= 'z';
-        if (!letter && !(c >= '0' && c <= '9') && !(c == '-' && labelLength)) return false;
-        labelHasLetter |= letter;
-        if (++labelLength > 63) return false;
-    }
-    return labelLength && name[length - 1] != '-' && labelHasLetter;
+static bool usesIpAddress(httpd_req_t *request, const String &ip) {
+    return headerEquals(request, "Host", ip.c_str()) ||
+           headerEquals(request, "Host", (ip + ":80").c_str());
 }
 
-static void loadTrustedDns() {
-    nvs_handle_t config;
-    if (nvs_open("venti_web", NVS_READONLY, &config) != ESP_OK) return;
-    size_t length = sizeof(trustedDns);
-    if (nvs_get_str(config, "dns", trustedDns, &length) != ESP_OK || !normalizeDnsName(trustedDns))
-        trustedDns[0] = '\0';
-    nvs_close(config);
+static esp_err_t sendLocalPage(httpd_req_t *request, const char *path, const char *body) {
+    const IPAddress address = webAddress();
+    if (!address) return sendText(request, "503 Service Unavailable", "Adresse IP indisponible.");
+    const String ip = address.toString();
+    if (usesIpAddress(request, ip)) return sendHtml(request, body);
+
+    // Let any DNS name reach the UI. Its forms run from the device's own numeric origin.
+    const String destination = String("http://") + ip + path;
+    httpd_resp_set_hdr(request, "Location", destination.c_str());
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    return sendText(request, "302 Found", "L’interface s’ouvre à l’adresse IP de la centrale.");
 }
 
-static const LocalActionRejection *localActionRejection(httpd_req_t *request, bool directOnly = false);
-
-static const LocalActionRejection *localActionRejection(httpd_req_t *request, bool directOnly) {
+static const LocalActionRejection *localActionRejection(httpd_req_t *request) {
     static constexpr LocalActionRejection noAddress = {"adresse_wifi_indisponible",
         "Origine refusée. L’adresse IP de la centrale n’est pas encore disponible."};
     static constexpr LocalActionRejection wrongHost = {"hote_inattendu",
-        "Origine refusée. Ouvre la page en HTTP à l’adresse IP de la centrale ou utilise son nom DNS enregistré."};
-    static constexpr LocalActionRejection dnsSetup = {"adresse_ip_requise",
-        "Ouvre la page de mise à jour à l’adresse IP de la centrale pour enregistrer son nom DNS."};
+        "Origine refusée. Recharge la page de la centrale pour lancer l’action depuis son interface."};
     static constexpr LocalActionRejection crossSite = {"requete_inter_site",
         "Origine refusée. La requête provient d’un autre site. Ouvre directement la page de la centrale."};
     static constexpr LocalActionRejection wrongOrigin = {"origine_inattendue",
         "Origine refusée. Ouvre la page de la centrale en HTTP et lance l’action depuis cette page."};
     const IPAddress address = webAddress();
     if (!address) return &noAddress;
-    char host[dnsNameCapacity + 4];
-    if (httpd_req_get_hdr_value_str(request, "Host", host, sizeof(host)) != ESP_OK) return &wrongHost;
-    char *port = strchr(host, ':');
-    if (port) {
-        if (strcmp(port, ":80") != 0) return &wrongHost;
-        *port = '\0';
-    }
     const String ip = address.toString();
-    const bool direct = ip == host;
-    if (directOnly && !direct) return &dnsSetup;
-    if (!direct) {
-        char name[sizeof(host)];
-        strcpy(name, host);
-        // Trust only a name saved from the IP page. A DNS lookup alone also accepts rebinding.
-        if (!normalizeDnsName(name) || strcmp(name, trustedDns) != 0) return &wrongHost;
-    }
+    if (!usesIpAddress(request, ip)) return &wrongHost;
     if (headerEquals(request, "Sec-Fetch-Site", "cross-site")) return &crossSite;
-    if (httpd_req_get_hdr_value_len(request, "Origin")) {
-        char origin[sizeof(host) + sizeof("http://:80")];
-        if (httpd_req_get_hdr_value_str(request, "Origin", origin, sizeof(origin)) != ESP_OK ||
-            strncasecmp(origin, "http://", 7) != 0) return &wrongOrigin;
-        char *originPort = strchr(origin + 7, ':');
-        if (originPort) {
-            if (strcmp(originPort, ":80") != 0) return &wrongOrigin;
-            *originPort = '\0';
-        }
-        if (strcasecmp(origin + 7, host) != 0) return &wrongOrigin;
-    }
+    const String origin = String("http://") + ip;
+    if (httpd_req_get_hdr_value_len(request, "Origin") &&
+        !headerEquals(request, "Origin", origin.c_str()) &&
+        !headerEquals(request, "Origin", (origin + ":80").c_str())) return &wrongOrigin;
     return nullptr;
 }
 
@@ -258,40 +215,6 @@ static esp_err_t rebootDevice(httpd_req_t *request) {
         return sendText(request, "500 Internal Server Error", "Redémarrage impossible.");
     }
     return sendText(request, "202 Accepted", "Redémarrage demandé. Rouvre l’accueil dans quelques secondes.");
-}
-
-static esp_err_t readDnsSettings(httpd_req_t *request) {
-    const auto address = webAddress().toString();
-    char json[dnsNameCapacity + 44];
-    snprintf(json, sizeof(json), "{\"ip\":\"%s\",\"nom_dns\":\"%s\"}", address.c_str(), trustedDns);
-    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    httpd_resp_set_type(request, "application/json");
-    return httpd_resp_sendstr(request, json);
-}
-
-static esp_err_t saveDnsSettings(httpd_req_t *request) {
-    if (const auto *rejection = localActionRejection(request, true))
-        return sendText(request, "403 Forbidden", rejection->message);
-    char name[dnsNameCapacity + 1];
-    if (request->content_len ||
-        httpd_req_get_hdr_value_str(request, "X-Venti-DNS", name, sizeof(name)) != ESP_OK ||
-        !normalizeDnsName(name))
-        return sendText(request, "400 Bad Request", "Saisis le nom DNS seul, sans http:// ni port.");
-    if (strcmp(name, trustedDns) == 0) return sendText(request, "200 OK", "Nom DNS déjà enregistré.");
-    OtaLock lock;
-    if (!lock || motorBusy || restartScheduled)
-        return sendText(request, "409 Conflict", "Attends la fin de l’opération en cours.");
-    if (!powerForWrite()) return lowSupply(request);
-    nvs_handle_t config;
-    esp_err_t result = nvs_open("venti_web", NVS_READWRITE, &config);
-    if (result == ESP_OK) {
-        result = nvs_set_str(config, "dns", name);
-        if (result == ESP_OK) result = nvs_commit(config);
-        nvs_close(config);
-    }
-    if (result != ESP_OK) return sendText(request, "500 Internal Server Error", "Enregistrement du nom DNS impossible.");
-    strcpy(trustedDns, name);
-    return sendText(request, "200 OK", "Nom DNS enregistré. Tu peux maintenant ouvrir l’interface à cette adresse.");
 }
 
 static esp_err_t restorePrevious(httpd_req_t *request) {
@@ -593,24 +516,21 @@ void setup() {
         .name = "venti-restart",
     };
     if (esp_timer_create(&timerConfig, &restartTimer) != ESP_OK) return;
-    loadTrustedDns();
 
     const httpd_uri_t routes[] = {
-        {"/", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, homePage); }, nullptr},
+        {"/", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/", homePage); }, nullptr},
         {"/mesures", HTTP_GET, measures, nullptr},
         {"/mesure", HTTP_GET, measures, nullptr},
         {"/api/mesures", HTTP_GET, measures, nullptr},
-        {"/reboot", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, rebootPage); }, nullptr},
+        {"/reboot", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/reboot", rebootPage); }, nullptr},
         {"/reboot", HTTP_POST, rebootDevice, nullptr},
-        {"/reseau", HTTP_GET, readDnsSettings, nullptr},
-        {"/reseau", HTTP_POST, saveDnsSettings, nullptr},
         {"/moteur", HTTP_POST, manualMotor, nullptr},
         {"/partitions", HTTP_GET, partitions, nullptr},
-        {"/update", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, installPage); }, nullptr},
+        {"/update", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/update", installPage); }, nullptr},
         {"/update", HTTP_POST, uploadFirmware, nullptr},
         {"/update/check", HTTP_POST, githubUpdate, nullptr},
         {"/update/github", HTTP_POST, githubUpdate, nullptr},
-        {"/firmware", HTTP_GET, [](httpd_req_t *request) { return sendHtml(request, installPage); }, nullptr},
+        {"/firmware", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/firmware", installPage); }, nullptr},
         {"/firmware", HTTP_POST, uploadFirmware, nullptr},
         {"/verification", HTTP_POST, verifyReferenceFile, nullptr},
         {"/boisurel", HTTP_POST, uploadFirmware, nullptr},

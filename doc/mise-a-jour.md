@@ -22,7 +22,7 @@ La 0.4.1 ne demande plus de confirmation de démarrage. Le chargeur peut néanmo
 
 ## Deux méthodes depuis /update
 
-Pour passer à la 0.4.6, ouvre `/update` à l’adresse IP de la centrale. Après le redémarrage, ouvre « Accès par nom DNS » sur cette même page et saisis le nom configuré dans ton routeur. Le réglage est conservé après redémarrage. Pour remplacer un nom, ouvre à nouveau `/update` à l’adresse IP et enregistre le nouveau nom.
+Pour passer à la 0.4.7, ouvre `/update` à l’adresse IP de la centrale. Ensuite, tout nom DNS qui pointe vers la centrale ouvre la même page à son adresse IP actuelle. Les formulaires fonctionnent à cette adresse et demandent uniquement les confirmations propres à l’opération choisie.
 
 - **Fichier local** — choisir le fichier d’application ESP32, autoriser le remplacement de l’application précédente et lancer l’envoi. Le fichier brut contient les accès Wi-Fi et la clé de distribution. Le conserver dans un emplacement privé.
 - **GitHub** — le bouton lance une recherche à la demande. Le navigateur télécharge le paquet de la carte depuis le dossier `distribution` de la branche `main`. À version identique ou plus ancienne, il s’arrête sans écriture. Pour une version supérieure, la carte vérifie le paquet complet avant de demander l’accord de remplacement dans le navigateur. Après accord elle reçoit à nouveau les blocs, les contrôle et écrit l’application inactive. Le programme redémarre si la sélection de la nouvelle image réussit. Le navigateur doit rester ouvert et connecté à Internet et au réseau local. Aucun identifiant GitHub n’est requis.

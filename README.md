@@ -8,9 +8,11 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Sondes, adresses I²C et décodage des mesures](doc/capteurs.md)
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 
-## Version 0.4.6
+## Version 0.4.7
 
-Enregistre ou remplace le nom attribué à la centrale par ton routeur dans `/update`, sous « Accès par nom DNS ». Ouvre ce réglage à l’adresse IP de la centrale. Une fois le nom enregistré, les commandes, les mises à jour et le redémarrage fonctionnent depuis ce nom en HTTP. Pour télécharger la 0.4.6 à partir d’une version antérieure, ouvre d’abord `/update` à l’adresse IP.
+Ouvre la centrale en HTTP avec son adresse IP ou avec le nom DNS de ton choix qui pointe vers elle. En passant par un nom, la page s’ouvre automatiquement à l’adresse IP actuelle de la centrale et les formulaires utilisent cette adresse. Pour installer la 0.4.7 depuis une version antérieure, ouvre d’abord `/update` à l’adresse IP.
+
+## Version 0.4.6
 
 Le diagnostic I²C vérifie les niveaux des lignes avant de les confier au pilote. L’accueil indique si l’horloge SCL ou les données SDA restent au niveau bas, et `/api/mesures` indique les niveaux avant l’ouverture de Wire.
 

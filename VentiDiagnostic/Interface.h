@@ -193,14 +193,6 @@ main{max-width:620px}.actions{display:grid;gap:14px}.actions h2{font-size:18px}
 <button id="stock" type="button" aria-describedby="stock-note">Démarrer Boisurel depuis la mémoire</button>
 <p class="warning" id="rollback-note"><strong>Le retour marque la version active comme invalide pour le démarrage.</strong> La carte choisit une application précédente valide en mémoire. Pour revenir à la version actuelle, tu devras peut-être la réinstaller.</p>
 <button id="rollback" type="button" aria-describedby="rollback-note">Revenir à l’application précédente</button></details>
-<details class="box"><summary>Accès par nom DNS</summary>
-<p class="note">Enregistre ici le nom attribué à la centrale dans ton routeur. Tu peux modifier ce nom quand tu changes de configuration réseau.</p>
-<a id="dns-direct" hidden>Ouvrir cette page à l’adresse IP</a>
-<form id="dns-form" hidden>
-<label for="dns-name">Nom DNS de la centrale</label>
-<input id="dns-name" type="text" placeholder="venti.maison" maxlength="253" autocomplete="off" autocapitalize="none" spellcheck="false" required>
-<button id="dns-save" type="submit">Enregistrer le nom DNS</button></form>
-<p id="dns-result" class="note" role="status">Lecture de la configuration…</p></details>
 </div>
 <footer><nav><a href="/partitions">Mémoire</a><a href="https://github.com/sctfic/Venti-connect" rel="noreferrer" target="_blank">Dépôt GitHub</a></nav></footer></main>
 <script>
@@ -257,35 +249,6 @@ async function answer(response){
  if(!response.ok)throw Error(text||('Requête refusée (HTTP '+response.status+').'));
  return text;
 }
-
-async function loadDnsSettings(){
- const status=el('dns-result');
- try{
-  const config=JSON.parse(await answer(await fetch('/reseau',{cache:'no-store'})));
-  if(config.ip==='0.0.0.0')throw Error('Adresse IP indisponible.');
-  if(location.hostname===config.ip){
-   el('dns-name').value=config.nom_dns;
-   el('dns-form').hidden=false;
-   status.textContent='';
-  }else{
-   const direct=el('dns-direct');
-   direct.href='http://'+config.ip+'/update';
-   direct.hidden=false;
-   status.textContent=config.nom_dns?'Nom DNS enregistré · '+config.nom_dns:'Aucun nom DNS enregistré.';
-  }
- }catch(error){status.textContent=error.message||'Configuration DNS indisponible.'}
-}
-
-el('dns-form').onsubmit=async event=>{
- event.preventDefault();
- const button=el('dns-save'), status=el('dns-result');
- button.disabled=true;
- try{
-  status.textContent=await answer(await fetch('/reseau',{method:'POST',headers:{'X-Venti-DNS':el('dns-name').value.trim()}}));
- }catch(error){status.textContent=error.message||'Enregistrement indisponible.'}
- finally{button.disabled=false}
-};
-loadDnsSettings();
 
 async function verifyReference(file,required){
  if(file instanceof Blob ? file.size!==referenceSize : file.byteLength!==referenceSize){
