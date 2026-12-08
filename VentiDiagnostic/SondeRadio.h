@@ -4,9 +4,12 @@
 #include <BLE2902.h>
 #include <BLEDevice.h>
 #include <cJSON.h>
+#include <esp_bt.h>
+#include <esp_bt_main.h>
 #include <nvs.h>
 #include <freertos/queue.h>
 #include "JsonLimite.h"
+#include "TraceBluetooth.h"
 
 static constexpr size_t radioMaxWrite = 512;
 static constexpr uint16_t radioServiceUuid = 0x180d;
@@ -34,7 +37,7 @@ struct RadioReading {
 enum class RadioSecurity { NoneObserved, Succeeded, Failed };
 
 struct RadioStatus {
-    const char *state = "initialisation";
+    const char *state = "arrete";
     unsigned connections = 0;
     unsigned valid = 0;
     unsigned invalid = 0;
@@ -188,6 +191,12 @@ static void publishRadioTelemetry() {
 }
 
 static void radioGapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
+    static bool firstAdvertisingReported;
+    if (event == ESP_GAP_BLE_ADV_START_COMPLETE_EVT && !firstAdvertisingReported) {
+        firstAdvertisingReported = true;
+        markBluetoothBoot(BluetoothBootStage::AdvertisingResult, BluetoothBootPhase::Result,
+                          param->adv_start_cmpl.status);
+    }
     portENTER_CRITICAL(&radioLock);
     if (event == ESP_GAP_BLE_ADV_START_COMPLETE_EVT)
         radioStatus.state = param->adv_start_cmpl.status == ESP_BT_STATUS_SUCCESS ? "en_ecoute" : "erreur";
@@ -196,42 +205,107 @@ static void radioGapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *
     portEXIT_CRITICAL(&radioLock);
 }
 
+static bool prepareBluetoothStack() {
+    using Stage = BluetoothBootStage;
+    using Phase = BluetoothBootPhase;
+    const auto report = [](Stage stage, esp_err_t code) {
+        markBluetoothBoot(stage, code == ESP_OK ? Phase::After : Phase::Failed, code);
+        return code == ESP_OK;
+    };
+
+    esp_bt_controller_config_t config = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+    config.mode = ESP_BT_MODE_BLE;
+    if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
+        markBluetoothBoot(Stage::ReleaseClassic, Phase::Before);
+        report(Stage::ReleaseClassic, esp_bt_controller_mem_release(ESP_BT_MODE_CLASSIC_BT));
+        markBluetoothBoot(Stage::ControllerInit, Phase::Before);
+        if (!report(Stage::ControllerInit, esp_bt_controller_init(&config))) return false;
+    }
+    if (esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_INITED) {
+        markBluetoothBoot(Stage::ControllerEnable, Phase::Before);
+        if (!report(Stage::ControllerEnable, esp_bt_controller_enable(static_cast<esp_bt_mode_t>(config.mode))))
+            return false;
+    }
+    if (esp_bt_controller_get_status() != ESP_BT_CONTROLLER_STATUS_ENABLED) return false;
+    if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_UNINITIALIZED) {
+        markBluetoothBoot(Stage::BluedroidInit, Phase::Before);
+        if (!report(Stage::BluedroidInit, esp_bluedroid_init())) return false;
+    }
+    if (esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_INITIALIZED) {
+        markBluetoothBoot(Stage::BluedroidEnable, Phase::Before);
+        if (!report(Stage::BluedroidEnable, esp_bluedroid_enable())) return false;
+    }
+    return esp_bluedroid_get_status() == ESP_BLUEDROID_STATUS_ENABLED;
+}
+
 static void startRadioReceiver() {
-    const auto fail = [] {
+    using Stage = BluetoothBootStage;
+    using Phase = BluetoothBootPhase;
+    const auto fail = [](Stage stage) {
+        markBluetoothBoot(stage, Phase::Failed);
         portENTER_CRITICAL(&radioLock);
         radioStatus.state = "erreur";
         portEXIT_CRITICAL(&radioLock);
     };
+    recordBluetoothMemory();
+    if (!prepareBluetoothStack()) return fail(Stage::Device);
+    markBluetoothBoot(Stage::Queue, Phase::Before);
     radioFrames = xQueueCreate(4, sizeof(RadioFrame));
-    if (!radioFrames) return fail();
+    if (!radioFrames) return fail(Stage::Queue);
+    markBluetoothBoot(Stage::Queue, Phase::After);
+    markBluetoothBoot(Stage::Device, Phase::Before);
     BLEDevice::init(radioName);
-    if (!BLEDevice::getInitialized()) return fail();
-    BLEDevice::setMTU(517);
+    if (!BLEDevice::getInitialized()) return fail(Stage::Device);
+    markBluetoothBoot(Stage::Device, Phase::After);
+    markBluetoothBoot(Stage::Mtu, Phase::Before);
+    const esp_err_t mtuResult = BLEDevice::setMTU(517);
+    markBluetoothBoot(Stage::Mtu, mtuResult == ESP_OK ? Phase::After : Phase::Failed, mtuResult);
+    markBluetoothBoot(Stage::GapHandler, Phase::Before);
     BLEDevice::setCustomGapHandler(radioGapEvent);
+    markBluetoothBoot(Stage::GapHandler, Phase::After);
+    markBluetoothBoot(Stage::Server, Phase::Before);
     BLEServer *server = BLEDevice::createServer();
-    if (!server) return fail();
+    if (!server) return fail(Stage::Server);
+    markBluetoothBoot(Stage::Server, Phase::After);
     server->setCallbacks(&radioServerCallbacks);
+    markBluetoothBoot(Stage::Service, Phase::Before);
     BLEService *service = server->createService(BLEUUID(radioServiceUuid));
-    if (!service) return fail();
+    if (!service) return fail(Stage::Service);
+    markBluetoothBoot(Stage::Service, Phase::After);
+    markBluetoothBoot(Stage::TelemetryCharacteristic, Phase::Before);
     radioTelemetry = service->createCharacteristic(BLEUUID(radioTelemetryUuid),
                                                     BLECharacteristic::PROPERTY_READ | BLECharacteristic::PROPERTY_NOTIFY);
-    if (!radioTelemetry) return fail();
+    if (!radioTelemetry) return fail(Stage::TelemetryCharacteristic);
+    markBluetoothBoot(Stage::TelemetryCharacteristic, Phase::After);
+    markBluetoothBoot(Stage::TelemetryConfiguration, Phase::Before);
     radioTelemetry->addDescriptor(new BLE2902());
     radioTelemetry->setCallbacks(&radioTelemetryCallbacks);
+    markBluetoothBoot(Stage::TelemetryConfiguration, Phase::After);
     // The test accepts ordinary writes, as both stock measurement characteristics do.
     for (const uint16_t uuid : {radioWriteUuid1, radioWriteUuid2}) {
+        const auto stage = uuid == radioWriteUuid1 ? Stage::Write2a3b : Stage::Write2a3c;
+        markBluetoothBoot(stage, Phase::Before);
         BLECharacteristic *characteristic = service->createCharacteristic(BLEUUID(uuid), BLECharacteristic::PROPERTY_WRITE);
-        if (!characteristic) return fail();
+        if (!characteristic) return fail(stage);
         characteristic->setCallbacks(&radioWriteCallbacks);
+        markBluetoothBoot(stage, Phase::After);
     }
+    markBluetoothBoot(Stage::StartService, Phase::Before);
     service->start();
+    markBluetoothBoot(Stage::StartService, Phase::After);
+    markBluetoothBoot(Stage::InitialTelemetry, Phase::Before);
     publishRadioTelemetry();
+    markBluetoothBoot(Stage::InitialTelemetry, Phase::After);
+    markBluetoothBoot(Stage::AdvertisementData, Phase::Before);
     BLEAdvertisementData advertisement;
     advertisement.setFlags(0x06);
     advertisement.setCompleteServices(BLEUUID(radioServiceUuid));
     advertisement.setName(radioName);
     BLEDevice::getAdvertising()->setAdvertisementData(advertisement);
+    markBluetoothBoot(Stage::AdvertisementData, Phase::After);
+    markBluetoothBoot(Stage::StartAdvertising, Phase::Before);
     BLEDevice::startAdvertising();
+    markBluetoothBoot(Stage::StartAdvertising, Phase::After);
 }
 
 static void pollRadioReceiver() {

@@ -2,12 +2,15 @@
 
 #if CONFIG_IDF_TARGET_ESP32
 #include <cJSON.h>
+#include <esp_attr.h>
 #include <esp_http_client.h>
+#include <limits>
 #include <memory>
 #include <new>
 #include <nvs.h>
 #include <time.h>
 #include "JsonLimite.h"
+#include "JsonFlux.h"
 
 struct ProbeSettings {
     char host[96];
@@ -27,14 +30,29 @@ struct ProbeReading {
 static constexpr unsigned probeHourSeconds = 3600;
 static constexpr unsigned probeHistoryHours = 72;
 static constexpr unsigned probeForecastHours = 24;
+static constexpr unsigned probeStepCount = 200;
+static constexpr uint64_t probeIndoorFreshMs = 180000;
+enum class MotorIndoorSource : uint8_t { Wireless, Wired, Probe };
+static constexpr MotorIndoorSource motorIndoorOrders[6][3] = {
+    {MotorIndoorSource::Wireless, MotorIndoorSource::Wired, MotorIndoorSource::Probe},
+    {MotorIndoorSource::Wireless, MotorIndoorSource::Probe, MotorIndoorSource::Wired},
+    {MotorIndoorSource::Wired, MotorIndoorSource::Wireless, MotorIndoorSource::Probe},
+    {MotorIndoorSource::Wired, MotorIndoorSource::Probe, MotorIndoorSource::Wireless},
+    {MotorIndoorSource::Probe, MotorIndoorSource::Wireless, MotorIndoorSource::Wired},
+    {MotorIndoorSource::Probe, MotorIndoorSource::Wired, MotorIndoorSource::Wireless},
+};
+static std::atomic<uint8_t> motorIndoorPriority{0};
+static constexpr unsigned probeSeriesPeriod = probeHourSeconds;
+static constexpr int seasonalDecisionHour = 19;
+static constexpr int seasonalDeadband = 60;  // Hundredths of a degree Celsius.
 struct ProbeSeriesSensor {
     const char *key;
     unsigned historyHours;
 };
 static constexpr ProbeSeriesSensor probeSeriesSensors[] = {
     {"temperature:outTemp", probeHistoryHours}, {"temperature:inTemp", probeHistoryHours},
-    {"humidity:outHumidity", 24}, {"humidity:inHumidity", 24},
-    {"rain:rainFall", 24}, {"irradiance:solar", 0},
+    {"humidity:outHumidity", probeHistoryHours}, {"humidity:inHumidity", probeHistoryHours},
+    {"rain:rainFall", probeHistoryHours}, {"irradiance:solar", probeHistoryHours},
 };
 static constexpr size_t probeSeriesSensorCount = sizeof(probeSeriesSensors) / sizeof(probeSeriesSensors[0]);
 
@@ -52,16 +70,52 @@ struct ProbeChartPoint {
 };
 
 struct ProbeChart {
-    ProbeChartPoint points[128];
-    size_t count = 0;
-    int16_t outsideMean = noHistoryValue;
-    unsigned outsideCount = 0;
-    unsigned coveredDays = 0;
-    uint64_t checkedMs = 0;
+    ProbeChartPoint points[probeStepCount + 1];  // A grid can include both endpoints.
+    size_t count;
+    int16_t outsideMean;
+    unsigned outsideCount;
+    unsigned coveredDays;
+    time_t anchor;
 };
 
-static ProbeChart probeChart;
-static std::atomic<int16_t> temperatureTarget{noHistoryValue};
+struct ProbeHistorySlot {
+    uint32_t signature;
+    ProbeChart chart;
+};
+
+struct RetainedProbeHistory {
+    uint32_t signature;
+    ProbeSettings source;
+    uint32_t lastAttempt;
+    unsigned selected;
+    ProbeHistorySlot slots[2];
+};
+
+static constexpr uint32_t probeHistorySignature = 0x56505201;
+static constexpr uint32_t probeChartSignature = 0x56504301;
+static constexpr unsigned noProbeChart = 2;
+RTC_NOINIT_ATTR static RetainedProbeHistory retainedProbe;
+static unsigned probeChartSlot = noProbeChart;
+static uint64_t probeChartLoadedMs;
+
+enum class SeasonalMode : uint8_t { NoTarget, Unavailable, Heating, Cooling, Balanced };
+
+static SeasonalMode seasonalMode(int16_t target, int16_t mean, unsigned days, bool fresh);
+
+struct SeasonalDecision {
+    time_t calculatedAt = 0;
+    int16_t target = noHistoryValue, average = noHistoryValue;
+    uint16_t count = 0;
+    uint8_t days = 0;
+    SeasonalMode mode = SeasonalMode::Unavailable;
+};
+
+struct SavedSeasonalDecision {
+    ProbeSettings source;
+    SeasonalDecision decision;
+};
+
+static SeasonalDecision currentSeason;
 
 struct ProbeState {
     ProbeSettings settings{};
@@ -76,9 +130,89 @@ struct ProbeState {
 static ProbeState probeState;
 static portMUX_TYPE probeLock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t probeTask;
+static std::atomic<bool> probeBusy{false};
 static constexpr size_t probeMaxJson = 32 * 1024;
+static constexpr size_t probeSeriesMaxJson = 64 * 1024;
 static constexpr unsigned probePeriodMs = 60000;
-static constexpr int64_t probeSeriesPeriodUs = 5 * 60 * 1000000LL;
+
+static bool sameProbeSource(const ProbeSettings &a, const ProbeSettings &b) {
+    return memcmp(&a, &b, sizeof(a)) == 0;
+}
+
+static const ProbeChart *activeProbeChart() {
+    return probeChartSlot < noProbeChart ? &retainedProbe.slots[probeChartSlot].chart : nullptr;
+}
+
+static void resetProbeHistory(const ProbeSettings &settings) {
+    retainedProbe.signature = 0;
+    __sync_synchronize();
+    retainedProbe.source = settings;
+    retainedProbe.lastAttempt = 0;
+    retainedProbe.selected = probeChartSlot = noProbeChart;
+    for (auto &slot : retainedProbe.slots) slot.signature = 0;
+    probeChartLoadedMs = 0;
+    __sync_synchronize();
+    retainedProbe.signature = probeHistorySignature;
+}
+
+static void restoreProbeHistory() {
+    const auto reason = esp_reset_reason();
+    if (reason == ESP_RST_POWERON || reason == ESP_RST_BROWNOUT || reason == ESP_RST_UNKNOWN ||
+        retainedProbe.signature != probeHistorySignature ||
+        !sameProbeSource(retainedProbe.source, probeState.settings)) {
+        resetProbeHistory(probeState.settings);
+        return;
+    }
+
+    const unsigned selected = retainedProbe.selected;
+    if (selected < noProbeChart) {
+        const auto &slot = retainedProbe.slots[selected];
+        if (slot.signature == probeChartSignature && slot.chart.anchor >= firstHistoryClock &&
+            slot.chart.count && slot.chart.count <= probeStepCount + 1)
+            probeChartSlot = selected;
+    }
+}
+
+static void publishProbeHistory(const ProbeChart &chart, uint64_t loadedMs) {
+    // Keep the previous slot intact until the new one has been fully copied.
+    const unsigned next = probeChartSlot == 0 ? 1 : 0;
+    auto &slot = retainedProbe.slots[next];
+    slot.signature = 0;
+    __sync_synchronize();
+    slot.chart = chart;
+    __sync_synchronize();
+    slot.signature = probeChartSignature;
+    __sync_synchronize();
+    retainedProbe.selected = probeChartSlot = next;
+    probeChartLoadedMs = loadedMs;
+}
+
+static constexpr bool probeIntervalElapsed(time_t now, time_t previous, unsigned period) {
+    return !previous || (now >= previous && now - previous >= period);
+}
+
+static time_t seasonalCutoff(time_t now) {
+    struct tm local{};
+    if (now < firstHistoryClock || !localtime_r(&now, &local)) return 0;
+    local.tm_hour = seasonalDecisionHour;
+    local.tm_min = local.tm_sec = 0;
+    local.tm_isdst = -1;
+    const time_t cutoff = mktime(&local);
+    return cutoff > 0 ? cutoff : 0;
+}
+
+static constexpr bool seasonalDecisionDue(time_t now, time_t cutoff, time_t previous) {
+    return cutoff > 0 && now >= cutoff && previous < cutoff;
+}
+
+static bool reserveProbeAttempt(time_t anchor, unsigned revision) {
+    portENTER_CRITICAL(&probeLock);
+    const bool due = revision == probeState.generation &&
+                     probeIntervalElapsed(anchor, retainedProbe.lastAttempt, probeSeriesPeriod);
+    if (due) retainedProbe.lastAttempt = uint32_t(anchor);
+    portEXIT_CRITICAL(&probeLock);
+    return due;
+}
 
 static bool probeAsciiLetter(char character) {
     return (character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z');
@@ -149,68 +283,212 @@ static void loadTemperatureTarget() {
     int16_t saved;
     if (nvs_get_i16(config, "consigne", &saved) == ESP_OK && saved >= 0 && saved <= 500)
         temperatureTarget.store(saved * 10);
+    uint8_t priority;
+    if (nvs_get_u8(config, "priorite_int", &priority) == ESP_OK && priority < 6)
+        motorIndoorPriority.store(priority);
+    SavedSeasonalDecision record{};
+    size_t size = sizeof(record);
+    if (nvs_get_blob(config, "mode_jour", &record, &size) == ESP_OK && size == sizeof(record) &&
+        sameProbeSource(record.source, probeState.settings) &&
+        record.decision.calculatedAt >= firstHistoryClock &&
+        record.decision.target >= 0 && record.decision.target <= 5000 && record.decision.days == 3 &&
+        record.decision.average != noHistoryValue && record.decision.count > 0 &&
+        record.decision.count <= probeStepCount + 1 &&
+        record.decision.mode == seasonalMode(record.decision.target, record.decision.average, record.decision.days, true))
+        currentSeason = record.decision;
     nvs_close(config);
 }
 
 using ProbeJson = std::unique_ptr<cJSON, decltype(&cJSON_Delete)>;
 
+enum class ProbeRequest { Stations, Conditions, History };
+
+struct ProbeExchange {
+    char url[416];
+    char contentType[96];
+    char encoding[32];
+    char excerpt[1024];
+    size_t kept, received;
+    int status, length;
+    bool complete, chunked;
+    const char *result;
+};
+
+static ProbeExchange probeExchanges[3];
+
+static esp_err_t probeExchangeResponse(httpd_req_t *request) {
+    std::unique_ptr<ProbeExchange> exchange(new (std::nothrow) ProbeExchange);
+    if (!exchange) return sendText(request, "503 Service Unavailable", "Diagnostic Probe momentanément indisponible.");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(request, "X-Content-Type-Options", "nosniff");
+    httpd_resp_set_type(request, "text/plain; charset=utf-8");
+    const char *titles[] = {"Stations", "Mesures actuelles", "Historique et prévisions"};
+    for (size_t i = 0; i < 3; ++i) {
+        portENTER_CRITICAL(&probeLock);
+        *exchange = probeExchanges[i];
+        portEXIT_CRITICAL(&probeLock);
+        char part[352];
+        snprintf(part, sizeof(part), "\n=== %s ===\n", titles[i]);
+        if (httpd_resp_sendstr_chunk(request, part) != ESP_OK) return ESP_FAIL;
+        if (!*exchange->url) {
+            if (httpd_resp_sendstr_chunk(request, "Aucune requête depuis le démarrage.\n") != ESP_OK) return ESP_FAIL;
+            continue;
+        }
+        if (httpd_resp_sendstr_chunk(request, "GET ") != ESP_OK ||
+            httpd_resp_sendstr_chunk(request, exchange->url) != ESP_OK ||
+            httpd_resp_sendstr_chunk(request, "\nAccept: application/json\nAccept-Encoding: identity\n") != ESP_OK)
+            return ESP_FAIL;
+        snprintf(part, sizeof(part), "\nHTTP %d · %s\nContent-Type: %s\nContent-Encoding: %s\n"
+                 "Content-Length: %d\nChunked: %s\nCorps: %u octets lus, %u affichés (%s)\n\n",
+                 exchange->status, exchange->result, exchange->contentType, exchange->encoding,
+                 exchange->length, exchange->chunked ? "oui" : "non", unsigned(exchange->received),
+                 unsigned(exchange->kept), exchange->complete && exchange->kept == exchange->received
+                 ? "complet" : "aperçu");
+        if (httpd_resp_sendstr_chunk(request, part) != ESP_OK ||
+            (exchange->kept && httpd_resp_send_chunk(request, exchange->excerpt, exchange->kept) != ESP_OK) ||
+            httpd_resp_sendstr_chunk(request, "\n") != ESP_OK) return ESP_FAIL;
+    }
+    return httpd_resp_send_chunk(request, nullptr, 0);
+}
+
+class ProbeHttpBody {
+    esp_http_client_handle_t client = nullptr;
+    int64_t deadline = 0;
+    const char *&fault;
+    const size_t maxBytes;
+    size_t received = 0;
+    int length = -1;
+    ProbeExchange &exchange;
+
+    static esp_err_t onEvent(esp_http_client_event_t *event) {
+        if (event->event_id != HTTP_EVENT_ON_HEADER) return ESP_OK;
+        auto &trace = *static_cast<ProbeExchange *>(event->user_data);
+        portENTER_CRITICAL(&probeLock);
+        if (!strcasecmp(event->header_key, "Content-Type"))
+            strlcpy(trace.contentType, event->header_value, sizeof(trace.contentType));
+        if (!strcasecmp(event->header_key, "Content-Encoding"))
+            strlcpy(trace.encoding, event->header_value, sizeof(trace.encoding));
+        portEXIT_CRITICAL(&probeLock);
+        return ESP_OK;
+    }
+public:
+    bool available = false;
+
+    ProbeHttpBody(const char *host, const char *path, int &status, const char *&fault,
+                  ProbeRequest kind, size_t maxBytes = probeMaxJson)
+        : fault(fault), maxBytes(maxBytes), exchange(probeExchanges[unsigned(kind)]) {
+        status = 0;
+        fault = "connexion";
+        char url[416];
+        const int urlSize = snprintf(url, sizeof(url), "http://%s%s", host, path);
+        if (urlSize < 0 || size_t(urlSize) >= sizeof(url)) return;
+        portENTER_CRITICAL(&probeLock);
+        exchange = {};
+        strcpy(exchange.url, url);
+        exchange.length = -1;
+        exchange.result = "en cours";
+        portEXIT_CRITICAL(&probeLock);
+        esp_http_client_config_t config{};
+        config.url = url;
+        config.method = HTTP_METHOD_GET;
+        config.timeout_ms = 6000;
+        config.disable_auto_redirect = true;
+        config.event_handler = onEvent;
+        config.user_data = &exchange;
+        client = esp_http_client_init(&config);
+        if (!client) return;
+        esp_http_client_set_header(client, "Accept", "application/json");
+        esp_http_client_set_header(client, "Accept-Encoding", "identity");
+        if (esp_http_client_open(client, 0) != ESP_OK) return;
+        length = esp_http_client_fetch_headers(client);
+        status = esp_http_client_get_status_code(client);
+        const bool chunked = esp_http_client_is_chunked_response(client);
+        portENTER_CRITICAL(&probeLock);
+        exchange.status = status;
+        exchange.length = length;
+        exchange.chunked = chunked;
+        portEXIT_CRITICAL(&probeLock);
+        if (length < 0) return;
+        deadline = esp_timer_get_time() + 12000000;
+        if (status != 200) {
+            char sample[256];
+            read(sample, sizeof(sample));
+            fault = "http";
+        }
+        else if (size_t(length) > maxBytes) fault = "taille";
+        else {
+            available = true;
+        }
+    }
+
+    ~ProbeHttpBody() {
+        const bool complete = client && esp_http_client_is_complete_data_received(client);
+        portENTER_CRITICAL(&probeLock);
+        exchange.complete = complete;
+        exchange.result = fault ? fault : "ok";
+        portEXIT_CRITICAL(&probeLock);
+        if (client) esp_http_client_cleanup(client);
+    }
+
+    size_t bodyLimit() const { return length > 0 ? size_t(length) : maxBytes + 1; }
+
+    int read(char *buffer, size_t capacity) {
+        // The HTTP client's header read can already have buffered body bytes.
+        if (length > 0 && received == size_t(length)) {
+            if (esp_http_client_is_complete_data_received(client)) return 0;
+            fault = "transfert";
+            return -1;
+        }
+        if (esp_timer_get_time() >= deadline) {
+            fault = "transfert";
+            return -1;
+        }
+        const int count = esp_http_client_read(client, buffer, min(capacity, maxBytes + 1 - received));
+        if (count <= 0) {
+            if (count == 0 && esp_http_client_is_complete_data_received(client)) return 0;
+            fault = "transfert";
+            return -1;
+        }
+        received += size_t(count);
+        portENTER_CRITICAL(&probeLock);
+        const size_t keep = min(size_t(count), sizeof(exchange.excerpt) - exchange.kept);
+        memcpy(exchange.excerpt + exchange.kept, buffer, keep);
+        exchange.kept += keep;
+        exchange.received = received;
+        portEXIT_CRITICAL(&probeLock);
+        if (received > maxBytes) {
+            fault = "taille";
+            return -1;
+        }
+        return count;
+    }
+};
+
 static ProbeJson fetchProbeJson(const char *host, const char *path, int &status, const char *&fault) {
     ProbeJson result(nullptr, cJSON_Delete);
-    status = 0;
-    fault = "connexion";
-    char url[416];
-    const int urlSize = snprintf(url, sizeof(url), "http://%s%s", host, path);
-    if (urlSize < 0 || size_t(urlSize) >= sizeof(url)) return result;
-    esp_http_client_config_t config{};
-    config.url = url;
-    config.method = HTTP_METHOD_GET;
-    config.timeout_ms = 6000;
-    config.disable_auto_redirect = true;
-    esp_http_client_handle_t client = esp_http_client_init(&config);
-    if (!client) return result;
-    esp_http_client_set_header(client, "Accept", "application/json");
-    esp_http_client_set_header(client, "Accept-Encoding", "identity");
-    if (esp_http_client_open(client, 0) == ESP_OK) {
-        const int length = esp_http_client_fetch_headers(client);
-        status = esp_http_client_get_status_code(client);
-        if (length >= 0 && status != 200) fault = "http";
-        else if (length > int(probeMaxJson)) fault = "taille";
-        else if (length >= 0 && status == 200) {
-            const size_t limit = length > 0 ? size_t(length) : probeMaxJson + 1;
-            std::unique_ptr<char[]> body(new (std::nothrow) char[limit + 1]);
-            if (!body) {
-                fault = "memoire";
-            } else {
-                size_t used = 0;
-                bool complete = false;
-                const int64_t deadline = esp_timer_get_time() + 12000000;
-                while (used < limit && esp_timer_get_time() < deadline) {
-                    const int count = esp_http_client_read(client, body.get() + used,
-                                                          min(size_t(1024), limit - used));
-                    if (count < 0) break;
-                    if (count == 0) {
-                        complete = esp_http_client_is_complete_data_received(client);
-                        break;
-                    }
-                    used += size_t(count);
-                }
-                if (length > 0)
-                    complete = used == limit && esp_http_client_is_complete_data_received(client);
-                if (used > probeMaxJson) fault = "taille";
-                else if (!complete) fault = "transfert";
-                else {
-                    body[used] = '\0';
-                    fault = "reponse";
-                    if (used && !memchr(body.get(), 0, used) && jsonDepthAtMost(body.get(), used, 12))
-                        result.reset(cJSON_ParseWithLengthOpts(body.get(), used + 1, nullptr, true));
-                }
-            }
-        }
-        esp_http_client_close(client);
+    ProbeHttpBody stream(host, path, status, fault, ProbeRequest::Stations);
+    if (!stream.available) return result;
+    const size_t limit = stream.bodyLimit();
+    std::unique_ptr<char[]> body(new (std::nothrow) char[limit + 1]);
+    if (!body) {
+        fault = "memoire";
+        return result;
     }
-    esp_http_client_cleanup(client);
+    size_t used = 0;
+    while (used < limit) {
+        const int count = stream.read(body.get() + used, min(size_t(1024), limit - used));
+        if (count < 0) return result;
+        if (count == 0) break;
+        used += size_t(count);
+    }
+    if (used == limit && stream.read(body.get() + used, 1) != 0) return result;
+    fault = "reponse";
+    body[used] = '\0';
+    if (used && !memchr(body.get(), 0, used) && jsonDepthAtMost(body.get(), used, 12))
+        result.reset(cJSON_ParseWithLengthOpts(body.get(), used + 1, nullptr, true));
     if (!cJSON_IsObject(result.get()) ||
         !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(result.get(), "success"))) result.reset();
+    else fault = nullptr;
     return result;
 }
 
@@ -225,15 +503,85 @@ static const char *decodeProbeStation(const cJSON *response, char *station) {
     return nullptr;
 }
 
+struct ProbeStationList {
+    char host[sizeof(ProbeSettings::host)]{};
+    const char *status = "attente";
+    unsigned revision = 0, count = 0;
+    uint64_t checkedMs = 0;
+    char ids[16][sizeof(ProbeSettings::station)]{};
+};
+static ProbeStationList probeStationList;
+
+static void fetchRequestedProbeStations() {
+    portENTER_CRITICAL(&probeLock);
+    auto list = probeStationList;
+    portEXIT_CRITICAL(&probeLock);
+    if (!*list.host || list.checkedMs || firmwareMaintenance) return;
+
+    int http = 0;
+    const char *fault = nullptr;
+    const auto response = fetchProbeJson(list.host, "/api/stations", http, fault);
+    if (response) {
+        const auto *stations = cJSON_GetObjectItemCaseSensitive(response.get(), "stations");
+        fault = cJSON_IsArray(stations) ? nullptr : "reponse";
+        const cJSON *entry;
+        if (!fault) cJSON_ArrayForEach(entry, stations) {
+            const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entry, "id"));
+            if (!id || !*id || !validateProbeStation(id)) continue;
+            if (list.count == sizeof(list.ids) / sizeof(list.ids[0])) {
+                fault = "partiel";
+                break;
+            }
+            strcpy(list.ids[list.count++], id);
+        }
+    }
+    list.status = fault ? fault : list.count ? "ok" : "station_absente";
+    list.checkedMs = esp_timer_get_time() / 1000;
+    portENTER_CRITICAL(&probeLock);
+    if (list.revision == probeStationList.revision) probeStationList = list;
+    portEXIT_CRITICAL(&probeLock);
+}
+
+static esp_err_t probeStationsResponse(httpd_req_t *request) {
+    if (const auto *rejection = localActionRejection(request))
+        return sendText(request, "403 Forbidden", rejection->message);
+    char host[sizeof(ProbeSettings::host)];
+    if (request->content_len || httpd_req_get_hdr_value_str(request, "X-Venti-Probe-Host", host, sizeof(host)) != ESP_OK ||
+        !*host || !validateProbeHost(host))
+        return sendText(request, "400 Bad Request", "Nom DNS ou port Probe invalide.");
+    if (!probeTask) return sendText(request, "503 Service Unavailable", "Lecture des stations indisponible.");
+    const uint64_t now = esp_timer_get_time() / 1000;
+    portENTER_CRITICAL(&probeLock);
+    const bool requestList = strcmp(probeStationList.host, host) ||
+                             (probeStationList.checkedMs && now - probeStationList.checkedMs >= 60000);
+    if (requestList) {
+        strcpy(probeStationList.host, host);
+        ++probeStationList.revision;
+        probeStationList.status = "attente";
+        probeStationList.count = 0;
+        probeStationList.checkedMs = 0;
+    }
+    const auto list = probeStationList;
+    portEXIT_CRITICAL(&probeLock);
+    if (requestList) xTaskNotifyGive(probeTask);
+
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    httpd_resp_set_type(request, "application/json");
+    char part[96];
+    snprintf(part, sizeof(part), "{\"etat\":\"%s\",\"stations\":[", list.status);
+    if (httpd_resp_sendstr_chunk(request, part) != ESP_OK) return ESP_FAIL;
+    for (unsigned i = 0; i < list.count; ++i) {
+        snprintf(part, sizeof(part), "%s\"%s\"", i ? "," : "", list.ids[i]);
+        if (httpd_resp_sendstr_chunk(request, part) != ESP_OK) return ESP_FAIL;
+    }
+    if (httpd_resp_sendstr_chunk(request, "]}") != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(request, nullptr, 0);
+}
+
 enum class ProbeQuantity { Temperature, Humidity, Irradiance, Rain };
 
-static double probeWeatherValue(const cJSON *data, const char *key, const char *legacyKey, ProbeQuantity quantity) {
-    const auto *sensor = cJSON_GetObjectItemCaseSensitive(data, key);
-    if (!sensor) sensor = cJSON_GetObjectItemCaseSensitive(data, legacyKey);
-    const auto *number = cJSON_GetObjectItemCaseSensitive(sensor, "Value");
-    const char *unit = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(sensor, "Unit"));
-    if (!cJSON_IsNumber(number) || !unit || !std::isfinite(number->valuedouble)) return NAN;
-    double value = number->valuedouble;
+static double probeWeatherValue(double value, const char *unit, ProbeQuantity quantity) {
+    if (!std::isfinite(value)) return NAN;
     switch (quantity) {
         case ProbeQuantity::Temperature:
             if (strcmp(unit, "K") == 0) value -= 273.15;
@@ -250,21 +598,6 @@ static double probeWeatherValue(const cJSON *data, const char *key, const char *
     return NAN;
 }
 
-static const char *decodeProbeWeather(const cJSON *response, const char *station, ProbeReading &reading) {
-    const char *reported = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(response, "stationId"));
-    if (!reported || strcmp(reported, station) != 0) return "reponse";
-    const cJSON *data = cJSON_GetObjectItemCaseSensitive(response, "data");
-    reading.insideTemperature = probeWeatherValue(data, "temperature:inTemp", "inTemp", ProbeQuantity::Temperature);
-    reading.outsideTemperature = probeWeatherValue(data, "temperature:outTemp", "outTemp", ProbeQuantity::Temperature);
-    reading.insideHumidity = probeWeatherValue(data, "humidity:inHumidity", "inHumidity", ProbeQuantity::Humidity);
-    reading.outsideHumidity = probeWeatherValue(data, "humidity:outHumidity", "outHumidity", ProbeQuantity::Humidity);
-    reading.irradiance = probeWeatherValue(data, "irradiance:solar", "solar", ProbeQuantity::Irradiance);
-    reading.dailyRain = probeWeatherValue(data, "rain:rainFall", "dayRain", ProbeQuantity::Rain);
-    return std::isfinite(reading.insideTemperature) || std::isfinite(reading.outsideTemperature) ||
-           std::isfinite(reading.insideHumidity) || std::isfinite(reading.outsideHumidity) ||
-           std::isfinite(reading.irradiance) || std::isfinite(reading.dailyRain) ? nullptr : "mesures_absentes";
-}
-
 static time_t probeUtcTimestamp(const char *text) {
     if (!text) return 0;
     struct tm calendar{};
@@ -275,22 +608,73 @@ static time_t probeUtcTimestamp(const char *text) {
         while (probeAsciiDigit(*end)) ++end;
     }
     if (strcmp(end, "Z") != 0) return 0;
-    // The firmware sets the time zone to UTC before parsing timestamps.
-    const time_t stamp = mktime(&calendar);
+    // Probe timestamps are UTC. The system's local time zone is used for scheduling only.
+    static constexpr unsigned monthStart[] = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    const auto leapDaysThrough = [](int year) { return year / 4 - year / 100 + year / 400; };
+    const int year = calendar.tm_year + 1900;
+    if (calendar.tm_mon < 0 || calendar.tm_mon >= 12) return 0;
+    const int leap = calendar.tm_mon >= 2 ? leapDaysThrough(year) - leapDaysThrough(year - 1) : 0;
+    const int64_t days = (year - 1970) * 365LL + leapDaysThrough(year - 1) - leapDaysThrough(1969) +
+                         monthStart[calendar.tm_mon] + leap + calendar.tm_mday - 1;
+    const int64_t seconds = days * 86400 + calendar.tm_hour * 3600 + calendar.tm_min * 60 + calendar.tm_sec;
+    if (seconds <= 0 || seconds > std::numeric_limits<time_t>::max()) return 0;
+    const time_t stamp = static_cast<time_t>(seconds);
     char normalized[21];
-    return stamp > 0 && strftime(normalized, sizeof(normalized), "%Y-%m-%dT%H:%M:%S", &calendar) == 19 &&
+    return gmtime_r(&stamp, &calendar) &&
+           strftime(normalized, sizeof(normalized), "%Y-%m-%dT%H:%M:%S", &calendar) == 19 &&
            strncmp(normalized, text, 19) == 0 ? stamp : 0;
 }
 
-static time_t probeLatestObservation(const cJSON *response) {
-    const auto *data = cJSON_GetObjectItemCaseSensitive(response, "data");
-    time_t latest = 0;
-    for (const auto &sensor : probeSeriesSensors) {
-        const auto *entry = cJSON_GetObjectItemCaseSensitive(data, sensor.key);
-        const char *timestamp = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entry, "d"));
-        latest = max(latest, probeUtcTimestamp(timestamp));
-    }
-    return latest;
+static const char *decodeProbeWeather(JsonStream &json, const char *station, ProbeReading &reading, time_t &latest) {
+    struct WeatherField {
+        const char *legacyKey;
+        double ProbeReading::*destination;
+        ProbeQuantity quantity;
+    };
+    static constexpr WeatherField fields[] = {
+        {"outTemp", &ProbeReading::outsideTemperature, ProbeQuantity::Temperature},
+        {"inTemp", &ProbeReading::insideTemperature, ProbeQuantity::Temperature},
+        {"outHumidity", &ProbeReading::outsideHumidity, ProbeQuantity::Humidity},
+        {"inHumidity", &ProbeReading::insideHumidity, ProbeQuantity::Humidity},
+        {"dayRain", &ProbeReading::dailyRain, ProbeQuantity::Rain},
+        {"solar", &ProbeReading::irradiance, ProbeQuantity::Irradiance},
+    };
+    static_assert(sizeof(fields) / sizeof(fields[0]) == probeSeriesSensorCount, "Probe fields");
+    bool canonicalSeen[probeSeriesSensorCount]{};
+    bool success = false;
+    char reported[sizeof(ProbeSettings::station)]{};
+    const bool valid = json.begin() && json.object([&](const char *key) {
+        if (!strcmp(key, "success")) return json.truth(success);
+        if (!strcmp(key, "stationId")) return json.string(reported, sizeof(reported));
+        if (strcmp(key, "data") || json.token() != '{') return json.skip(1);
+        return json.object([&](const char *sensor) {
+            for (size_t i = 0; i < probeSeriesSensorCount; ++i) {
+                const bool canonical = !strcmp(sensor, probeSeriesSensors[i].key);
+                if (!canonical && strcmp(sensor, fields[i].legacyKey)) continue;
+                if (canonicalSeen[i]) return json.skip(2);
+                canonicalSeen[i] = canonical;
+                double value = NAN;
+                char unit[16]{}, stamp[40]{};
+                const bool parsed = json.token() == '{' ? json.object([&](const char *name) {
+                    const int token = json.token();
+                    if (!strcmp(name, "Value") && (token == '-' || (token >= '0' && token <= '9')))
+                        return json.number(&value);
+                    if (token == '"' && !strcmp(name, "Unit")) return json.string(unit, sizeof(unit));
+                    if (token == '"' && canonical && !strcmp(name, "d")) return json.string(stamp, sizeof(stamp));
+                    return json.skip(3);
+                }) : json.skip(2);
+                if (!parsed) return false;
+                reading.*(fields[i].destination) = probeWeatherValue(value, unit, fields[i].quantity);
+                latest = max(latest, probeUtcTimestamp(stamp));
+                return true;
+            }
+            return json.skip(2);
+        });
+    });
+    if (!valid || !json.finished() || !success || strcmp(reported, station)) return "reponse";
+    for (const auto &field : fields)
+        if (std::isfinite(reading.*(field.destination))) return nullptr;
+    return "mesures_absentes";
 }
 
 static bool probeSeriesPath(char *path, size_t capacity, const char *station, time_t anchor) {
@@ -309,73 +693,126 @@ static bool probeSeriesPath(char *path, size_t capacity, const char *station, ti
     }
     if (used < 0 || size_t(used) >= capacity) return false;
     const int written = snprintf(path + used, capacity - used, "?startDate=%s&endDate=%s&stepCount=%u",
-                                 from, to, probeHistoryHours + probeForecastHours);
+                                 from, to, probeStepCount);
     return written >= 0 && size_t(written) < capacity - used;
 }
 
-static const char *decodeProbeSeries(const cJSON *response, const char *station, time_t anchor, ProbeSeriesReport &report) {
-    const auto *metadata = cJSON_GetObjectItemCaseSensitive(response, "metadata");
-    const auto *reported = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(metadata, "stationId"));
-    const auto *data = cJSON_GetObjectItemCaseSensitive(response, "data");
-    if (!reported || strcmp(reported, station) != 0 || !cJSON_IsArray(data)) return "reponse";
-    const time_t forecastEnd = anchor + probeForecastHours * probeHourSeconds;
-    time_t latestForecast[probeSeriesSensorCount]{};
-    const cJSON *point;
-    cJSON_ArrayForEach(point, data) {
-        const auto *date = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(point, "d"));
-        const time_t stamp = probeUtcTimestamp(date);
-        if (!stamp || stamp > forecastEnd) continue;
-        for (size_t i = 0; i < probeSeriesSensorCount; ++i) {
-            const auto &sensor = probeSeriesSensors[i];
-            const auto *value = cJSON_GetObjectItemCaseSensitive(point, sensor.key);
-            if (!cJSON_IsNumber(value) || !std::isfinite(value->valuedouble)) continue;
-            if (stamp > anchor) {
-                ++report.forecast[i];
-                latestForecast[i] = max(latestForecast[i], stamp);
-            } else if (sensor.historyHours && stamp >= anchor - sensor.historyHours * probeHourSeconds) {
-                ++report.history[i];
-            }
+static bool readProbePoint(JsonStream &json, time_t &stamp, double (&values)[probeSeriesSensorCount]) {
+    if (json.token() != '{') return json.skip(2);
+
+    unsigned seen = 0;
+    bool dateSeen = false;
+    return json.object([&](const char *key) {
+        if (!dateSeen && !strcmp(key, "d")) {
+            dateSeen = true;
+            if (json.token() != '"') return json.skip(3);
+            char date[48];
+            if (!json.string(date, sizeof(date))) return false;
+            stamp = probeUtcTimestamp(date);
+            return true;
         }
-    }
-    bool any = false, missing = false;
-    for (size_t i = 0; i < probeSeriesSensorCount; ++i) {
-        any = any || report.history[i] || report.forecast[i];
-        missing = missing || latestForecast[i] < forecastEnd - probeHourSeconds ||
-                  (probeSeriesSensors[i].historyHours && !report.history[i]);
-    }
-    return any ? (missing ? "partiel" : "ok") : "mesures_absentes";
+        for (size_t i = 0; i < probeSeriesSensorCount; ++i) {
+            if (strcmp(key, probeSeriesSensors[i].key)) continue;
+            const unsigned bit = 1U << i;
+            if (seen & bit) break;
+            seen |= bit;
+            const int c = json.token();
+            if (c == '-' || (c >= '0' && c <= '9')) return json.number(&values[i]);
+            break;
+        }
+        return json.skip(3);
+    });
 }
 
-static void extractProbeChart(const cJSON *response, time_t anchor, ProbeChart &chart) {
-    const auto *data = cJSON_GetObjectItemCaseSensitive(response, "data");
-    const cJSON *row;
+static bool decodeProbeSeries(JsonStream &json, const char *station, time_t anchor,
+                              ProbeSeriesReport &report, ProbeChart &chart) {
+    const time_t first = anchor - historyWindowSeconds;
+    const time_t forecastEnd = anchor + probeForecastHours * probeHourSeconds;
+    time_t latestForecast[probeSeriesSensorCount]{};
     double outsideSum = 0;
     unsigned coverage = 0;
-    cJSON_ArrayForEach(row, data) {
-        const auto *date = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(row, "d"));
-        const time_t stamp = probeUtcTimestamp(date);
-        if (!stamp || stamp > anchor || stamp < anchor - historyWindowSeconds) continue;
-        if (chart.count >= sizeof(chart.points) / sizeof(chart.points[0])) break;
+    ProbeSeriesReport counts;
+    bool success = false, successSeen = false, stationMatches = false, metadataSeen = false, dataSeen = false;
+    bool hasHistory = false, overflow = false;
+
+    auto row = [&] {
+        time_t stamp = 0;
+        double values[probeSeriesSensorCount];
+        for (auto &value : values) value = NAN;
+        if (!readProbePoint(json, stamp, values)) return false;
+        if (stamp < first || stamp > forecastEnd) return true;
+
         ProbeChartPoint point{static_cast<uint32_t>(stamp), {}};
         bool any = false;
+        const bool room = chart.count < sizeof(chart.points) / sizeof(chart.points[0]);
         for (size_t i = 0; i < probeSeriesSensorCount; ++i) {
-            const auto *node = cJSON_GetObjectItemCaseSensitive(row, probeSeriesSensors[i].key);
-            double value = cJSON_IsNumber(node) ? node->valuedouble : NAN;
-            if (i < 2) value -= 273.15;  // Raws returns temperatures in kelvins.
+            double value = values[i];
+            if (std::isfinite(value)) {
+                if (stamp > anchor) {
+                    ++counts.forecast[i];
+                    latestForecast[i] = max(latestForecast[i], stamp);
+                } else if (stamp >= anchor - probeSeriesSensors[i].historyHours * probeHourSeconds) {
+                    ++counts.history[i];
+                }
+            }
+            if (i < 2) value -= 273.15;
             const bool valid = std::isfinite(value) && (i < 2 ? value >= -100 && value <= 80 : value >= 0) &&
                                (i != 2 && i != 3 ? true : value <= 100);
             point.values[i] = valid ? historyValue(value, i == 5 ? 10 : 100) : noHistoryValue;
             any = any || point.values[i] != noHistoryValue;
-            if (i == 0 && point.values[i] != noHistoryValue) {
+            if (room && i == 0 && stamp <= anchor && point.values[i] != noHistoryValue) {
                 outsideSum += value;
                 ++chart.outsideCount;
                 coverage |= 1U << min(2U, unsigned(anchor - stamp) / (24 * probeHourSeconds));
             }
         }
-        if (any) chart.points[chart.count++] = point;
+        if (any && room) {
+            chart.points[chart.count++] = point;
+            hasHistory = hasHistory || stamp <= anchor;
+        } else if (any) overflow = true;
+        return true;
+    };
+
+    const bool valid = json.begin() && json.object([&](const char *key) {
+        if (!successSeen && !strcmp(key, "success")) {
+            successSeen = true;
+            return json.truth(success);
+        }
+        if (!metadataSeen && !strcmp(key, "metadata")) {
+            metadataSeen = true;
+            bool stationSeen = false;
+            return json.object([&](const char *name) {
+                if (stationSeen || strcmp(name, "stationId")) return json.skip(2);
+                stationSeen = true;
+                char id[sizeof(ProbeSettings::station)];
+                if (!json.string(id, sizeof(id))) return false;
+                stationMatches = strcmp(id, station) == 0;
+                return true;
+            });
+        }
+        if (!dataSeen && !strcmp(key, "data")) {
+            dataSeen = true;
+            return json.array(row);
+        }
+        return json.skip(1);
+    });
+    if (!valid || !json.finished() || !success || !stationMatches || !dataSeen) return false;
+    if (overflow) {
+        report.status = "taille";
+        return false;
     }
-    if (chart.outsideCount) chart.outsideMean = historyValue(outsideSum / chart.outsideCount);
+
+    bool missing = false;
+    for (size_t i = 0; i < probeSeriesSensorCount; ++i) {
+        report.history[i] = counts.history[i];
+        report.forecast[i] = counts.forecast[i];
+        missing = missing || latestForecast[i] < forecastEnd - probeHourSeconds || !counts.history[i];
+    }
+    report.status = hasHistory ? (missing ? "partiel" : "ok") : "mesures_absentes";
+    chart.anchor = anchor;
+    chart.outsideMean = chart.outsideCount ? historyValue(outsideSum / chart.outsideCount) : noHistoryValue;
     chart.coveredDays = (coverage & 1) + ((coverage >> 1) & 1) + ((coverage >> 2) & 1);
+    return hasHistory;
 }
 
 static void collectProbeSeries(const ProbeSettings &settings, const char *station, time_t anchor, unsigned revision) {
@@ -384,23 +821,93 @@ static void collectProbeSeries(const ProbeSettings &settings, const char *statio
     std::unique_ptr<ProbeChart> chart;
     char path[300];
     if (probeSeriesPath(path, sizeof(path), station, anchor)) {
-        const auto response = fetchProbeJson(settings.host, path, report.httpCode, report.status);
-        if (response) {
-            report.status = decodeProbeSeries(response.get(), station, anchor, report);
-            if (strcmp(report.status, "reponse") != 0) {
-                chart.reset(new (std::nothrow) ProbeChart{});
-                if (chart) extractProbeChart(response.get(), anchor, *chart);
+        ProbeHttpBody body(settings.host, path, report.httpCode, report.status, ProbeRequest::History, probeSeriesMaxJson);
+        if (body.available) {
+            chart.reset(new (std::nothrow) ProbeChart{});
+            if (!chart) report.status = "memoire";
+            else {
+                report.status = "reponse";
+                JsonStream json([](void *source, char *bytes, size_t count) {
+                    return static_cast<ProbeHttpBody *>(source)->read(bytes, count);
+                }, &body);
+                if (!decodeProbeSeries(json, station, anchor, report, *chart)) chart.reset();
             }
         }
     }
     report.checkedMs = esp_timer_get_time() / 1000;
-    if (chart) chart->checkedMs = report.checkedMs;
     portENTER_CRITICAL(&probeLock);
     if (revision == probeState.generation) {
         probeState.series = report;
-        if (chart) probeChart = *chart;
+        if (chart) publishProbeHistory(*chart, report.checkedMs);
     }
     portEXIT_CRITICAL(&probeLock);
+}
+
+static void updateSeasonalDecision(time_t anchor, const ProbeSettings &source, unsigned revision);
+
+static TickType_t pollProbe(char *station, unsigned &generation, int64_t &nextSeriesUs) {
+    portENTER_CRITICAL(&probeLock);
+    const auto settings = probeState.settings;
+    const unsigned revision = probeState.generation;
+    portEXIT_CRITICAL(&probeLock);
+    if (revision != generation || *settings.station) {
+        if (revision != generation) nextSeriesUs = 0;
+        generation = revision;
+        strcpy(station, settings.station);
+    }
+    if (!*settings.host) return portMAX_DELAY;
+    const time_t beforePoll = time(nullptr);
+    if (!firmwareMaintenance && beforePoll >= firstHistoryClock)
+        updateSeasonalDecision(beforePoll, settings, revision);
+    int httpCode = 0;
+    const char *fault = nullptr;
+    ProbeReading reading;
+    time_t observation = 0;
+    const bool wifi = WiFi.status() == WL_CONNECTED;
+    if (!wifi) fault = "wifi";
+    if (!fault && !firmwareMaintenance && !*station) {
+        const auto response = fetchProbeJson(settings.host, "/api/stations", httpCode, fault);
+        if (response) fault = decodeProbeStation(response.get(), station);
+    }
+    if (firmwareMaintenance) return portMAX_DELAY;
+    if (!fault) {
+        char path[104];
+        snprintf(path, sizeof(path), "/api/station/%s/current-conditions", station);
+        ProbeHttpBody body(settings.host, path, httpCode, fault, ProbeRequest::Conditions);
+        if (body.available) {
+            fault = "reponse";
+            JsonStream json([](void *source, char *bytes, size_t count) {
+                return static_cast<ProbeHttpBody *>(source)->read(bytes, count);
+            }, &body);
+            const auto *result = decodeProbeWeather(json, station, reading, observation);
+            if (fault == nullptr || !strcmp(fault, "reponse")) fault = result;
+        }
+        if (!fault) reading.receivedMs = esp_timer_get_time() / 1000;
+    }
+    portENTER_CRITICAL(&probeLock);
+    if (revision == probeState.generation) {
+        probeState.status = fault ? fault : "ok";
+        probeState.httpCode = httpCode;
+        strcpy(probeState.station, station);
+        if (!fault) probeState.reading = reading;
+    }
+    portEXIT_CRITICAL(&probeLock);
+    if (httpCode == 404 && !*settings.station) station[0] = '\0';
+    const int64_t nowUs = esp_timer_get_time();
+    const time_t clock = time(nullptr);
+    const time_t anchor = clock >= firstHistoryClock ? clock : observation;
+    if (!firmwareMaintenance && wifi && *station && anchor >= firstHistoryClock &&
+        nowUs >= nextSeriesUs && reserveProbeAttempt(anchor, revision)) {
+        nextSeriesUs = nowUs + int64_t(probeSeriesPeriod) * 1000000;
+        collectProbeSeries(settings, station, anchor, revision);
+    }
+    if (!firmwareMaintenance && anchor >= firstHistoryClock) updateSeasonalDecision(anchor, settings, revision);
+    const unsigned delayMs = wifi ? probePeriodMs : 10000;
+    const time_t afterPoll = time(nullptr);
+    const time_t cutoff = seasonalCutoff(afterPoll);
+    const time_t secondsUntilCutoff = cutoff - afterPoll;
+    return pdMS_TO_TICKS(secondsUntilCutoff > 0 && secondsUntilCutoff <= delayMs / 1000
+                       ? unsigned(secondsUntilCutoff) * 1000 : delayMs);
 }
 
 static void probeWorker(void *) {
@@ -408,57 +915,13 @@ static void probeWorker(void *) {
     unsigned generation = 0;
     int64_t nextSeriesUs = 0;
     for (;;) {
-        portENTER_CRITICAL(&probeLock);
-        const auto settings = probeState.settings;
-        const unsigned revision = probeState.generation;
-        portEXIT_CRITICAL(&probeLock);
-        if (revision != generation || *settings.station) {
-            generation = revision;
-            strcpy(station, settings.station);
-        }
-        if (!*settings.host) {
-            ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-            continue;
-        }
-        int httpCode = 0;
-        const char *fault = nullptr;
-        ProbeReading reading;
-        time_t observation = 0;
-        const bool wifi = WiFi.status() == WL_CONNECTED;
-        if (!wifi) fault = "wifi";
-        if (!fault && !*station) {
-            const auto response = fetchProbeJson(settings.host, "/api/stations", httpCode, fault);
-            if (response) fault = decodeProbeStation(response.get(), station);
-        }
-        if (!fault) {
-            char path[104];
-            snprintf(path, sizeof(path), "/api/station/%s/current-conditions", station);
-            const auto response = fetchProbeJson(settings.host, path, httpCode, fault);
-            if (response) {
-                fault = decodeProbeWeather(response.get(), station, reading);
-                if (!fault) observation = probeLatestObservation(response.get());
-            }
-            if (!fault) reading.receivedMs = esp_timer_get_time() / 1000;
-        }
-        portENTER_CRITICAL(&probeLock);
-        if (revision == probeState.generation) {
-            probeState.status = fault ? fault : "ok";
-            probeState.httpCode = httpCode;
-            strcpy(probeState.station, station);
-            if (!fault) probeState.reading = reading;
-        }
-        portEXIT_CRITICAL(&probeLock);
-        if (httpCode == 404 && !*settings.station) station[0] = '\0';
-        const int64_t nowUs = esp_timer_get_time();
-        if (wifi && *station && nowUs >= nextSeriesUs) {
-            const time_t clock = time(nullptr);
-            const time_t anchor = clock >= firstHistoryClock ? clock : observation;
-            if (anchor) {
-                nextSeriesUs = nowUs + probeSeriesPeriodUs;
-                collectProbeSeries(settings, station, anchor, revision);
-            }
-        }
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wifi ? probePeriodMs : 10000));
+        probeBusy = true;
+        // Test the maintenance flag after setting probeBusy, so OTA can safely wait for idle.
+        if (!firmwareMaintenance && !bluetoothStarting) fetchRequestedProbeStations();
+        const TickType_t period = firmwareMaintenance || bluetoothStarting
+                                  ? portMAX_DELAY : pollProbe(station, generation, nextSeriesUs);
+        probeBusy = false;
+        ulTaskNotifyTake(pdTRUE, period);
     }
 }
 
@@ -504,11 +967,8 @@ static esp_err_t saveProbeSettings(httpd_req_t *request) {
         probeState.settings = saved;
         probeState.reading = ProbeReading{};
         probeState.series = ProbeSeriesReport{};
-        probeChart.count = 0;
-        probeChart.outsideCount = 0;
-        probeChart.outsideMean = noHistoryValue;
-        probeChart.coveredDays = 0;
-        probeChart.checkedMs = 0;
+        resetProbeHistory(saved);
+        currentSeason = {};
         probeState.station[0] = '\0';
         probeState.httpCode = 0;
         probeState.status = *host ? "attente" : "desactive";
@@ -550,46 +1010,195 @@ static esp_err_t saveTemperatureTarget(httpd_req_t *request) {
         }
         if (result != ESP_OK) return sendText(request, "500 Internal Server Error", "Impossible d’enregistrer la consigne.");
         temperatureTarget.store(tenths * 10);
+        recordLocalTarget();
+        if (probeTask) xTaskNotifyGive(probeTask);
     }
     return sendText(request, "200 OK", "Consigne enregistrée.");
 }
 
-static const char *seasonalMode(int16_t target, int16_t mean, unsigned days, bool fresh) {
-    if (target == noHistoryValue) return "sans_consigne";
-    if (mean == noHistoryValue || days < 3 || !fresh) return "indisponible";
-    if (mean > target) return "rafraichissement";
-    if (mean < target) return "chauffage";
-    return "equilibre";
+static esp_err_t saveIndoorPriority(httpd_req_t *request) {
+    if (const auto *rejection = localActionRejection(request))
+        return sendText(request, "403 Forbidden", rejection->message);
+    char field[4];
+    if (request->content_len || httpd_req_get_hdr_value_str(request, "X-Venti-Indoor-Priority", field, sizeof(field)) != ESP_OK ||
+        field[0] < '0' || field[0] > '5' || field[1])
+        return sendText(request, "400 Bad Request", "Ordre de priorité invalide.");
+    const uint8_t priority = field[0] - '0';
+    if (priority != motorIndoorPriority.load()) {
+        nvs_handle_t config;
+        esp_err_t result = nvs_open("ventiregul", NVS_READWRITE, &config);
+        if (result == ESP_OK) {
+            result = nvs_set_u8(config, "priorite_int", priority);
+            if (result == ESP_OK) result = nvs_commit(config);
+            nvs_close(config);
+        }
+        if (result != ESP_OK)
+            return sendText(request, "500 Internal Server Error", "Impossible d’enregistrer la priorité.");
+        motorIndoorPriority.store(priority);
+    }
+    return sendText(request, "200 OK", "Priorité enregistrée.");
+}
+
+static SeasonalMode seasonalMode(int16_t target, int16_t mean, unsigned days, bool fresh) {
+    if (target == noHistoryValue) return SeasonalMode::NoTarget;
+    if (mean == noHistoryValue || days < 3 || !fresh) return SeasonalMode::Unavailable;
+    const int delta = int(mean) - target;
+    if (delta > seasonalDeadband) return SeasonalMode::Cooling;
+    if (delta < -seasonalDeadband) return SeasonalMode::Heating;
+    return SeasonalMode::Balanced;
+}
+
+static bool probeHistoryFresh(const ProbeChart *chart, time_t clock, uint64_t nowMs) {
+    if (!chart) return false;
+    constexpr unsigned maxAge = 3 * probeSeriesPeriod;
+    if (clock >= firstHistoryClock)
+        return clock >= chart->anchor && clock - chart->anchor <= maxAge;
+    return probeChartLoadedMs && nowMs - probeChartLoadedMs <= uint64_t(maxAge) * 1000;
+}
+
+static void updateSeasonalDecision(time_t anchor, const ProbeSettings &source, unsigned revision) {
+    const int16_t target = temperatureTarget.load();
+    if (target == noHistoryValue) return;
+    const time_t clock = time(nullptr);
+    const time_t evaluatedAt = clock >= firstHistoryClock ? clock : anchor;
+    const time_t cutoff = seasonalCutoff(evaluatedAt);
+    if (evaluatedAt < cutoff || !cutoff) return;
+    const uint64_t nowMs = esp_timer_get_time() / 1000;
+    SavedSeasonalDecision record{};
+
+    portENTER_CRITICAL(&probeLock);
+    const auto *chart = activeProbeChart();
+    if (revision == probeState.generation &&
+        seasonalDecisionDue(evaluatedAt, cutoff, currentSeason.calculatedAt) &&
+        probeHistoryFresh(chart, clock, nowMs)) {
+        const auto mode = seasonalMode(target, chart->outsideMean, chart->coveredDays, true);
+        if (mode != SeasonalMode::Unavailable) {
+            record.source = source;
+            auto &decision = record.decision;
+            decision.calculatedAt = evaluatedAt;
+            decision.target = target;
+            decision.average = chart->outsideMean;
+            decision.count = chart->outsideCount;
+            decision.days = chart->coveredDays;
+            decision.mode = mode;
+        }
+    }
+    portEXIT_CRITICAL(&probeLock);
+    if (!record.decision.calculatedAt) return;
+
+    nvs_handle_t config;
+    esp_err_t result = nvs_open("ventiregul", NVS_READWRITE, &config);
+    if (result == ESP_OK) {
+        result = nvs_set_blob(config, "mode_jour", &record, sizeof(record));
+        if (result == ESP_OK) result = nvs_commit(config);
+        nvs_close(config);
+    }
+    if (result != ESP_OK) Serial.printf("Mode saisonnier : sauvegarde NVS impossible (%d)\n", int(result));
+    portENTER_CRITICAL(&probeLock);
+    if (revision == probeState.generation) currentSeason = record.decision;
+    portEXIT_CRITICAL(&probeLock);
+}
+
+static const char *modeName(SeasonalMode mode) {
+    switch (mode) {
+        case SeasonalMode::Heating: return "chauffage";
+        case SeasonalMode::Cooling: return "rafraichissement";
+        case SeasonalMode::Balanced: return "equilibre";
+        case SeasonalMode::NoTarget: return "sans_consigne";
+        default: return "indisponible";
+    }
 }
 
 struct RegulationStatus {
     int16_t target;
-    int16_t average;
-    unsigned count;
-    unsigned days;
-    const char *mode;
+    int16_t latestAverage;
+    unsigned count, days;
+    SeasonalDecision decision;
+    SeasonalMode mode;
 };
 
 static RegulationStatus regulationStatus() {
+    const time_t clock = time(nullptr);
+    const uint64_t nowMs = esp_timer_get_time() / 1000;
     portENTER_CRITICAL(&probeLock);
-    const int16_t average = probeChart.outsideMean;
-    const unsigned count = probeChart.outsideCount, days = probeChart.coveredDays;
-    const uint64_t updated = probeChart.checkedMs;
+    const auto decision = currentSeason;
+    const auto *chart = activeProbeChart();
+    const bool fresh = probeHistoryFresh(chart, clock, nowMs);
+    const bool usableForMode = fresh && chart->outsideMean != noHistoryValue && chart->coveredDays == 3;
+    const int16_t latest = fresh ? chart->outsideMean : noHistoryValue;
+    const unsigned count = chart ? chart->outsideCount : 0, days = chart ? chart->coveredDays : 0;
+    portEXIT_CRITICAL(&probeLock);
+    const int16_t target = temperatureTarget.load();
+    const auto mode = target == noHistoryValue ? SeasonalMode::NoTarget
+                    : usableForMode ? decision.mode : SeasonalMode::Unavailable;
+    return {target, latest, count, days, decision, mode};
+}
+
+static constexpr unsigned thermalDemand(SeasonalMode mode, int target, int inside, int panel) {
+    return target == noHistoryValue || inside == noHistoryValue || panel == noHistoryValue ? 0
+         : mode == SeasonalMode::Heating && inside < target + 200 && panel > inside ? unsigned(panel - inside)
+         : mode == SeasonalMode::Cooling && inside > target - 200 && inside > panel ? unsigned(inside - panel)
+         : 0;
+}
+static_assert(thermalDemand(SeasonalMode::Heating, 2100, 2299, 2500) == 201 &&
+              thermalDemand(SeasonalMode::Heating, 2100, 2300, 2500) == 0 &&
+              thermalDemand(SeasonalMode::Cooling, 2100, 1901, 1500) == 401 &&
+              thermalDemand(SeasonalMode::Cooling, 2100, 1900, 1500) == 0, "Seasonal limits");
+
+struct SelectedIndoorTemperature {
+    const char *source;
+    int16_t value;
+};
+
+static SelectedIndoorTemperature selectMotorIndoor(const LocalIndoorSensors &local, uint8_t order) {
+    portENTER_CRITICAL(&probeLock);
+    const auto probe = probeState.reading.insideTemperature;
+    const auto received = probeState.reading.receivedMs;
     portEXIT_CRITICAL(&probeLock);
     const uint64_t now = esp_timer_get_time() / 1000;
-    const bool fresh = updated && now - updated <= 3 * probeSeriesPeriodUs / 1000;
-    const int16_t target = temperatureTarget.load();
-    return {target, fresh ? average : noHistoryValue, count, days, seasonalMode(target, average, days, fresh)};
+    const int16_t probeValue = received && now - received <= probeIndoorFreshMs ? historyValue(probe) : noHistoryValue;
+    const SelectedIndoorTemperature candidates[] = {
+        {"wireless", local.wireless}, {"filaire", local.wired}, {"probe", probeValue},
+    };
+    for (const auto source : motorIndoorOrders[order]) {
+        const auto candidate = candidates[uint8_t(source)];
+        if (candidate.value != noHistoryValue) return candidate;
+    }
+    return {"aucune", noHistoryValue};
+}
+
+static unsigned automaticPercent() {
+    const auto status = regulationStatus();
+    if (status.mode != SeasonalMode::Heating && status.mode != SeasonalMode::Cooling) return 0;
+    LocalIndoorSensors sensors;
+    const auto climate = readLocalClimate(&sensors);
+    const auto indoor = selectMotorIndoor(sensors, motorIndoorPriority.load());
+    const unsigned delta = thermalDemand(status.mode, status.target, indoor.value, climate.panel);
+    // Delta is in hundredths of a degree. Respect the validated PWM range and starting floor.
+    return delta ? min(maxTestPercent, max(minTestPercent, (delta + 5U) / 10U)) : 0;
 }
 
 static void formatRegulation(char *buffer, size_t capacity) {
     const auto status = regulationStatus();
-    char setpoint[12], mean[12];
+    const auto &decision = status.decision;
+    char setpoint[12], mean[12], usedMean[12], usedTarget[12], evaluated[16] = "null", indoorValue[12];
+    LocalIndoorSensors sensors;
+    readLocalClimate(&sensors);
+    const uint8_t order = motorIndoorPriority.load();
+    const auto indoor = selectMotorIndoor(sensors, order);
+    formatHistoryValue(indoorValue, sizeof(indoorValue), indoor.value);
     formatHistoryValue(setpoint, sizeof(setpoint), status.target);
-    formatHistoryValue(mean, sizeof(mean), status.average);
+    formatHistoryValue(mean, sizeof(mean), status.latestAverage);
+    formatHistoryValue(usedMean, sizeof(usedMean), decision.average);
+    formatHistoryValue(usedTarget, sizeof(usedTarget), decision.target);
+    if (decision.calculatedAt)
+        snprintf(evaluated, sizeof(evaluated), "%lu", static_cast<unsigned long>(decision.calculatedAt));
     snprintf(buffer, capacity, "{\"consigne_interieure_C\":%s,\"moyenne_exterieure_72h_C\":%s,"
-             "\"mode\":\"%s\",\"points_exterieurs\":%u,\"jours_couverts\":%u}",
-             setpoint, mean, status.mode, status.count, status.days);
+             "\"mode\":\"%s\",\"points_exterieurs\":%u,\"jours_couverts\":%u,"
+             "\"calcul_mode_utc\":%s,\"consigne_calcul_mode_C\":%s,\"moyenne_calcul_mode_C\":%s,"
+             "\"priorite_interieure\":%u,\"source_interieure_moteur\":\"%s\",\"temperature_interieure_moteur_C\":%s}",
+             setpoint, mean, modeName(status.mode), status.count, status.days, evaluated, usedTarget, usedMean,
+             unsigned(order), indoor.source, indoorValue);
 }
 
 static esp_err_t probeHistoryResponse(httpd_req_t *request) {
@@ -598,18 +1207,28 @@ static esp_err_t probeHistoryResponse(httpd_req_t *request) {
     std::unique_ptr<ProbeChart> chart(new (std::nothrow) ProbeChart{});
     if (!chart) return sendText(request, "503 Service Unavailable", "Historique momentanément indisponible.");
     portENTER_CRITICAL(&probeLock);
-    *chart = probeChart;
+    const auto *saved = activeProbeChart();
+    if (saved) *chart = *saved;
     portEXIT_CRITICAL(&probeLock);
-    if (httpd_resp_sendstr_chunk(request, "{\"points\":[") != ESP_OK) return ESP_FAIL;
+    if (!saved) return httpd_resp_sendstr(request, "{\"fin\":null,\"points\":[]}");
+    char buffer[1024];
+    snprintf(buffer, sizeof(buffer), "{\"fin\":%lu,\"points\":[", static_cast<unsigned long>(chart->anchor));
+    if (httpd_resp_sendstr_chunk(request, buffer) != ESP_OK) return ESP_FAIL;
+    size_t used = 0;
     for (size_t row = 0; row < chart->count; ++row) {
         const auto &point = chart->points[row];
-        char values[probeSeriesSensorCount][12], line[100];
+        char values[probeSeriesSensorCount][12];
         for (size_t i = 0; i < probeSeriesSensorCount; ++i)
             formatHistoryValue(values[i], sizeof(values[i]), point.values[i], i == 5 ? 10 : 100);
-        snprintf(line, sizeof(line), "%s[%lu,%s,%s,%s,%s,%s,%s]", row ? "," : "",
-                 static_cast<unsigned long>(point.timestamp), values[0], values[1], values[2], values[3], values[4], values[5]);
-        if (httpd_resp_sendstr_chunk(request, line) != ESP_OK) return ESP_FAIL;
+        if (sizeof(buffer) - used < 100) {
+            if (httpd_resp_send_chunk(request, buffer, used) != ESP_OK) return ESP_FAIL;
+            used = 0;
+        }
+        used += snprintf(buffer + used, sizeof(buffer) - used, "%s[%lu,%s,%s,%s,%s,%s,%s]", row ? "," : "",
+                         static_cast<unsigned long>(point.timestamp), values[0], values[1], values[2],
+                         values[3], values[4], values[5]);
     }
+    if (used && httpd_resp_send_chunk(request, buffer, used) != ESP_OK) return ESP_FAIL;
     if (httpd_resp_sendstr_chunk(request, "]}") != ESP_OK) return ESP_FAIL;
     return httpd_resp_send_chunk(request, nullptr, 0);
 }
@@ -618,14 +1237,20 @@ static esp_err_t probeSeriesStatus(httpd_req_t *request) {
     portENTER_CRITICAL(&probeLock);
     const ProbeSeriesReport report = probeState.series;
     const bool enabled = *probeState.settings.host;
+    const auto *chart = activeProbeChart();
+    const auto lastGood = chart ? chart->anchor : 0;
+    const auto lastAttempt = retainedProbe.lastAttempt;
     portEXIT_CRITICAL(&probeLock);
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "application/json");
-    char part[156], age[24] = "null";
+    char part[240], age[24] = "null", attempt[16] = "null", success[16] = "null";
     if (report.checkedMs)
         snprintf(age, sizeof(age), "%llu", static_cast<unsigned long long>(esp_timer_get_time() / 1000 - report.checkedMs));
-    snprintf(part, sizeof(part), "{\"etat\":\"%s\",\"http\":%d,\"age_ms\":%s,\"points\":{",
-             enabled ? report.status : "desactive", report.httpCode, age);
+    if (lastAttempt) snprintf(attempt, sizeof(attempt), "%lu", static_cast<unsigned long>(lastAttempt));
+    if (lastGood) snprintf(success, sizeof(success), "%lu", static_cast<unsigned long>(lastGood));
+    snprintf(part, sizeof(part), "{\"etat\":\"%s\",\"http\":%d,\"age_ms\":%s,"
+             "\"derniere_tentative_utc\":%s,\"dernier_historique_utc\":%s,\"points\":{",
+             enabled ? report.status : "desactive", report.httpCode, age, attempt, success);
     if (httpd_resp_sendstr_chunk(request, part) != ESP_OK) return ESP_FAIL;
     for (size_t i = 0; i < probeSeriesSensorCount; ++i) {
         snprintf(part, sizeof(part), "%s\"%s\":{\"historique\":%u,\"previsions\":%u}",

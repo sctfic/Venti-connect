@@ -8,32 +8,41 @@ static_assert(sizeof(VENTI_BUNDLE_KEY) == 33, "Private distribution key must con
 static esp_err_t githubUpdate(httpd_req_t *req) {
     if (const auto *rejection = localActionRejection(req))
         return sendText(req, "403 Forbidden", rejection->message);
+    if (!headerEquals(req, "Content-Type", "application/octet-stream"))
+        return sendText(req, "415 Unsupported Media Type", "Un paquet binaire est attendu.");
+    ScopedFirmwareMaintenance maintenance;
+    if (!maintenance.ready()) return firmwareMaintenanceUnavailable(req);
+    FirmwareInput input(req, req->content_len, headerEquals(req, "X-Venti-Replace", "oui"));
+    return processPackage(input, strcmp(req->uri, "/update/github") == 0);
+}
+
+static esp_err_t processPackage(FirmwareInput &input, bool install) {
     OtaLock lock;
-    if (!lock || motorBusy || restartScheduled || pendingVerification() || !selectedIsRunning())
-        return sendText(req, "409 Conflict", "Carte indisponible pour la mise à jour.");
-    const bool install = strcmp(req->uri, "/update/github") == 0;
+    if (!lock || restartScheduled || pendingVerification() || !selectedIsRunning())
+        return input.reply("409 Conflict", "Carte indisponible pour la mise à jour.");
+    MotorMaintenance motor(install);
+    if (!motor) return input.reply("409 Conflict", "Arrête l’essai moteur avant la mise à jour.");
     constexpr size_t headerBytes = 20;
     static uint8_t approved[headerBytes];
     static int64_t until;
     static uint8_t cipher[4096 + 16];
     uint8_t header[headerBytes], nonce[12];
-    receiveDeadline = esp_timer_get_time() + 120000000LL;
     if (!install) until = 0;
-    if (!headerEquals(req,"Content-Type","application/octet-stream") || req->content_len < 20+4096+16 ||
-        !receiveFirmwareBytes(req,header,sizeof(header))) return sendText(req,"400 Bad Request","Fichier incomplet.");
+    if (input.length < 20+4096+16 || !input.receive(header, sizeof(header)))
+        return input.reply("400 Bad Request", "Fichier incomplet.");
     const auto *dest = esp_ota_get_next_update_partition(nullptr);
     const uint32_t size = (uint32_t(header[8])<<24)|(uint32_t(header[9])<<16)|(uint32_t(header[10])<<8)|header[11];
     if (memcmp(header,"VNT1",4) || header[4]!=uint8_t(targetChip) || !isOtaApp(dest) ||
         dest->address==esp_ota_get_running_partition()->address || size<4096 || size>dest->size ||
-        req->content_len != sizeof(header)+size+16*((size+4095)/4096))
-        return sendText(req,"400 Bad Request","Paquet incompatible avec cette carte.");
+        input.length != sizeof(header)+size+16*((size+4095)/4096))
+        return input.reply("400 Bad Request", "Paquet incompatible avec cette carte.");
     unsigned maj,minor,patch;
     if (sscanf(VENTI_VERSION,"%u.%u.%u",&maj,&minor,&patch)!=3 ||
         ((unsigned(header[5])<<16)|(unsigned(header[6])<<8)|header[7]) <= ((maj<<16)|(minor<<8)|patch))
-        return sendText(req,"409 Conflict","Version déjà installée ou plus récente.");
+        return input.reply("409 Conflict", "Version déjà installée ou plus récente.");
     if (install && (esp_timer_get_time()>=until || memcmp(header,approved,sizeof(header)) ||
-                    !headerEquals(req,"X-Venti-Replace","oui")))
-        return sendText(req,"409 Conflict","Vérification du paquet requise.");
+                    !input.replace))
+        return input.reply("409 Conflict", "Vérification du paquet requise.");
     until = 0;
     memcpy(nonce,header+12,8);
     mbedtls_gcm_context ctx;
@@ -46,8 +55,12 @@ static esp_err_t githubUpdate(httpd_req_t *req) {
     for (uint32_t offset=0,block=0; valid && offset<size; ++block) {
         const size_t n = min(sizeof(uploadBuffer),size_t(size-offset));
         nonce[8]=block>>24; nonce[9]=block>>16; nonce[10]=block>>8; nonce[11]=block;
-        valid = receiveFirmwareBytes(req,cipher,n+16) &&
-                mbedtls_gcm_auth_decrypt(&ctx,n,nonce,sizeof(nonce),header,sizeof(header),
+        if (!input.receive(cipher, n+16)) {
+            error = "Le transfert du paquet a été interrompu.";
+            valid = false;
+            break;
+        }
+        valid = mbedtls_gcm_auth_decrypt(&ctx,n,nonce,sizeof(nonce),header,sizeof(header),
                                          cipher+n,16,cipher,uploadBuffer)==0;
         if (!valid) break;
         if (offset==0 && !imageHeaderMatches(uploadBuffer)) { valid=false; break; }
@@ -61,19 +74,22 @@ static esp_err_t githubUpdate(httpd_req_t *req) {
             }
         }
         offset+=n;
+        if (install) input.progress("ecriture", offset, size);
     }
     mbedtls_gcm_free(&ctx);
     if (!valid) {
         if (writing) esp_ota_abort(handle);
-        return sendText(req,"400 Bad Request",error);
+        return input.reply("400 Bad Request", error);
     }
     if (!install) {
         memcpy(approved,header,sizeof(header));
         until = esp_timer_get_time() + 120000000LL;
-        return sendText(req,"200 OK","Paquet authentifié.");
+        return input.reply("200 OK", "Paquet authentifié.");
     }
-    if (!writing || esp_ota_end(handle)!=ESP_OK) return sendText(req,"400 Bad Request","Image rejetée.");
-    if (!powerForWrite()) return lowSupply(req);
-    if (esp_ota_set_boot_partition(dest)!=ESP_OK) return sendText(req,"500 Internal Server Error","Sélection impossible.");
-    return queueRestart(req);
+    input.progress("verification", size, size);
+    if (!writing || esp_ota_end(handle)!=ESP_OK) return input.reply("400 Bad Request", "Image rejetée.");
+    if (!powerForWrite()) return input.reply("503 Service Unavailable", "Alimentation trop faible.");
+    if (esp_ota_set_boot_partition(dest)!=ESP_OK)
+        return input.reply("500 Internal Server Error", "Sélection impossible.");
+    return input.restarted();
 }

@@ -19,9 +19,10 @@ struct LocalActionRejection {
     const char *reason;
     const char *message;
 };
+class FirmwareInput;
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.20"
+#define VENTI_VERSION "0.4.32"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -36,10 +37,13 @@ constexpr esp_chip_id_t targetChip = ESP_CHIP_ID_ESP32;
 
 static esp_timer_handle_t restartTimer;
 static std::atomic<bool> restartScheduled{false};
+static std::atomic<bool> firmwareMaintenance{false};
 static char otaBootId[9];
 static bool otaRoutesReady;
-static int64_t receiveDeadline;
 static int64_t verifiedUntil;
+#if CONFIG_IDF_TARGET_ESP32
+static std::atomic<bool> automaticReady{false};
+#endif
 // Auto-accept after the local OTA routes have been registered. No user action or countdown.
 extern "C" bool verifyRollbackLater(void) { return true; }
 static uint8_t uploadBuffer[4096];
@@ -98,6 +102,7 @@ static unsigned readingAdc(uint8_t pin) {
 
 struct AnalogSnapshot {
     unsigned panel, outside, supply, rail, supplyMv, railMv;
+    unsigned long measuredAt;
 };
 
 static AnalogSnapshot dashboardAnalog();
@@ -107,7 +112,7 @@ static portMUX_TYPE analogLock = portMUX_INITIALIZER_UNLOCKED;
 static void sampleDashboardAnalog() {
     const unsigned panel = readingAdc(32), outside = readingAdc(35);
     const unsigned supply = readingAdc(33), rail = readingAdc(34);
-    const AnalogSnapshot sample{panel, outside, supply, rail, analogReadMilliVolts(33), railPinMilliVolts(rail)};
+    const AnalogSnapshot sample{panel, outside, supply, rail, analogReadMilliVolts(33), railPinMilliVolts(rail), millis()};
     portENTER_CRITICAL(&analogLock);
     lastAnalog = sample;
     portEXIT_CRITICAL(&analogLock);
@@ -207,12 +212,17 @@ static void acceptBootWhenReady() {
     if (!lock || !selectedIsRunning()) return;
     const auto *running = esp_ota_get_running_partition();
     esp_ota_img_states_t state;
-    if (!running || esp_ota_get_state_partition(running, &state) != ESP_OK) return;
-    if (state == ESP_OTA_IMG_NEW || state == ESP_OTA_IMG_PENDING_VERIFY) {
+    if (!running) return;
+    const auto result = esp_ota_get_state_partition(running, &state);
+    if (result != ESP_OK && result != ESP_ERR_NOT_FOUND && result != ESP_ERR_NOT_SUPPORTED) return;
+    if (result == ESP_OK && (state == ESP_OTA_IMG_NEW || state == ESP_OTA_IMG_PENDING_VERIFY)) {
         if (!powerForWrite() || esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) return;
         if (esp_ota_get_state_partition(running, &state) != ESP_OK || state != ESP_OTA_IMG_VALID) return;
     }
     complete = true;
+#if CONFIG_IDF_TARGET_ESP32
+    automaticReady = true;
+#endif
 }
 
 static esp_err_t lowSupply(httpd_req_t *request) {
@@ -235,8 +245,11 @@ static esp_err_t updateStatus(httpd_req_t *request) {
 
 static esp_err_t queueRestart(httpd_req_t *request) {
     restartScheduled = true;
-    httpd_resp_set_hdr(request, "X-Venti-Boot", otaBootId);
-    const auto result = sendText(request, "200 OK", "Image sélectionnée. Reconnecte-toi au Wi-Fi après le redémarrage.");
+    esp_err_t result = ESP_OK;
+    if (request) {
+        httpd_resp_set_hdr(request, "X-Venti-Boot", otaBootId);
+        result = sendText(request, "200 OK", "Image sélectionnée. Reconnecte-toi au Wi-Fi après le redémarrage.");
+    }
     if (esp_timer_start_once(restartTimer, 1500000) != ESP_OK) {
         delay(1500);
         ESP.restart();
@@ -245,13 +258,16 @@ static esp_err_t queueRestart(httpd_req_t *request) {
 }
 
 #include "Moteur.h"
+#include "Transfert.h"
 
 static esp_err_t rebootDevice(httpd_req_t *request) {
     if (const auto *rejection = localActionRejection(request))
         return sendText(request, "403 Forbidden", rejection->message);
     OtaLock lock;
-    if (!lock || restartScheduled || motorBusy || pendingVerification() || !selectedIsRunning())
-        return sendText(request, "409 Conflict", "Redémarrage indisponible. Arrête le test moteur et vérifie l’état OTA.");
+    if (!lock || restartScheduled || pendingVerification() || !selectedIsRunning())
+        return sendText(request, "409 Conflict", "Redémarrage indisponible. Vérifie l’état OTA.");
+    MotorMaintenance motor;
+    if (!motor) return sendText(request, "409 Conflict", "Arrête l’essai moteur avant de redémarrer.");
     if (!powerForWrite()) return lowSupply(request);
     restartScheduled = true;
     if (esp_timer_start_once(restartTimer, 1500000) != ESP_OK) {
@@ -262,7 +278,6 @@ static esp_err_t rebootDevice(httpd_req_t *request) {
 }
 
 static esp_err_t restorePrevious(httpd_req_t *request) {
-    if (motorBusy) return sendText(request, "409 Conflict", "Arrête le test moteur avant de changer de version.");
     if (const auto *rejection = localActionRejection(request))
         return sendText(request, "403 Forbidden", rejection->message);
     OtaLock lock;
@@ -273,6 +288,10 @@ static esp_err_t restorePrevious(httpd_req_t *request) {
     }
 
     // IDF preserves its rollback selection rules, including a factory fallback.
+    ScopedFirmwareMaintenance maintenance;
+    if (!maintenance.ready()) return firmwareMaintenanceUnavailable(request);
+    MotorMaintenance motor;
+    if (!motor) return sendText(request, "409 Conflict", "Arrête l’essai moteur avant de changer de version.");
     if (!powerForWrite()) return lowSupply(request);
     esp_ota_mark_app_invalid_rollback_and_reboot();
     return sendText(request, "500 Internal Server Error", "Le système n’a pas pu redémarrer sur l’application précédente.");
@@ -291,21 +310,14 @@ static bool imageHeaderMatches(const uint8_t *bytes) {
            descriptor.magic_word == ESP_APP_DESC_MAGIC_WORD;
 }
 
-static bool receiveFirmwareBytes(httpd_req_t *request, uint8_t *buffer, size_t count) {
-    while (count > 0) {
-        if (esp_timer_get_time() > receiveDeadline) return false;
-        const int received = httpd_req_recv(request, reinterpret_cast<char *>(buffer), count);
-        if (received <= 0) return false;
-        buffer += received;
-        count -= received;
-    }
-    return true;
-}
-
 static esp_err_t verifyReferenceFile(httpd_req_t *request) {
     if (const auto *rejection = localActionRejection(request))
         return sendText(request, "403 Forbidden", rejection->message);
-    receiveDeadline = esp_timer_get_time() + 120000000LL;
+    ScopedFirmwareMaintenance maintenance;
+    if (!maintenance.ready()) return firmwareMaintenanceUnavailable(request);
+    OtaLock lock;
+    if (!lock) return sendText(request, "409 Conflict", "Une opération de mise à jour est en cours.");
+    FirmwareInput input(request, request->content_len, false);
     verifiedUntil = 0;
     if (restartScheduled || pendingVerification())
         return sendText(request, "409 Conflict", "Validation automatique en attente. Vérifie l’alimentation.");
@@ -314,7 +326,7 @@ static esp_err_t verifyReferenceFile(httpd_req_t *request) {
     ReferenceDigest sha;
     for (size_t remaining = referenceSize; remaining;) {
         const size_t n = min(remaining, sizeof(uploadBuffer));
-        if (!receiveFirmwareBytes(request, uploadBuffer, n) || !sha.add(uploadBuffer, n)) return ESP_FAIL;
+        if (!input.receive(uploadBuffer, n) || !sha.add(uploadBuffer, n)) return ESP_FAIL;
         remaining -= n;
     }
     if (!sha.matches()) {
@@ -326,106 +338,138 @@ static esp_err_t verifyReferenceFile(httpd_req_t *request) {
 }
 
 static esp_err_t uploadFirmware(httpd_req_t *request) {
-    if (motorBusy) return sendText(request, "409 Conflict", "Arrête le test moteur avant une mise à jour.");
     if (const auto *rejection = localActionRejection(request))
         return sendText(request, "403 Forbidden", rejection->message);
-    OtaLock lock;
-    if (!lock) return sendText(request, "409 Conflict", "Retour en cours.");
-    receiveDeadline = esp_timer_get_time() + 120000000LL;
-    const bool restore = strcmp(request->uri, "/boisurel") == 0;
-    const bool selectOnly = restore && request->content_len == 0;
-    if (restartScheduled || (!selectOnly && pendingVerification())) {
-        return sendText(request, "409 Conflict", "Redémarrage ou validation automatique en cours.");
-    }
-    if (!headerEquals(request, "Content-Type", "application/octet-stream")) {
+    if (!headerEquals(request, "Content-Type", "application/octet-stream"))
         return sendText(request, "415 Unsupported Media Type", "Une image d’application binaire est attendue.");
-    }
+    ScopedFirmwareMaintenance maintenance;
+    if (!maintenance.ready()) return firmwareMaintenanceUnavailable(request);
+    FirmwareInput input(request, request->content_len, headerEquals(request, "X-Venti-Replace", "oui"));
+    return processFirmware(input, strcmp(request->uri, "/boisurel") == 0);
+}
+
+static esp_err_t processFirmware(FirmwareInput &input, bool restore) {
+    OtaLock lock;
+    if (!lock) return input.reply("409 Conflict", "Une opération de mise à jour est en cours.");
+    const bool selectOnly = restore && input.length == 0;
+    if (restartScheduled || (!selectOnly && pendingVerification()))
+        return input.reply("409 Conflict", "Redémarrage ou validation automatique en cours.");
 
     const auto *running = esp_ota_get_running_partition();
     const auto *destination = esp_ota_get_next_update_partition(nullptr);
     if (!running || esp_ota_get_boot_partition() != running)
-        return sendText(request, "409 Conflict", "Sélection de démarrage incertaine.");
-    if (restore && !selectOnly && (request->content_len != referenceSize || esp_timer_get_time() >= verifiedUntil))
-        return sendText(request, "409 Conflict", "Vérifie le fichier de référence avant la restauration.");
+        return input.reply("409 Conflict", "Sélection de démarrage incertaine.");
+    if (restore && !selectOnly && (input.length != referenceSize || esp_timer_get_time() >= verifiedUntil))
+        return input.reply("409 Conflict", "Vérifie le fichier de référence avant la restauration.");
+    if (!restore && !input.replace)
+        return input.reply("409 Conflict", "Autorise explicitement le remplacement de l’ancienne application.");
+    MotorMaintenance motor;
+    if (!motor) return input.reply("409 Conflict", "Arrête l’essai moteur avant une mise à jour.");
     verifiedUntil = 0;
+
+    constexpr const char *powerError = "Alimentation insuffisante. Écriture suspendue. Vérifie GPIO 25 et ADC 33.";
     const esp_partition_t *copy = nullptr;
     if (findReference(&copy) != ESP_OK)
-        return sendText(request, "500 Internal Server Error", "Lecture de la mémoire impossible. Aucune écriture.");
-    if (selectOnly && !copy) return sendText(request, "409 Conflict", "Aucune copie exacte. Utilise le fichier d’origine.");
+        return input.reply("500 Internal Server Error", "Lecture de la mémoire impossible. Aucune écriture.");
+    if (selectOnly && !copy) return input.reply("409 Conflict", "Aucune copie exacte. Utilise le fichier d’origine.");
     if (restore && copy) {
         if (!selectOnly) {
+            input.progress("verification", 0, 0);
             ReferenceDigest sha;
             for (size_t remaining = referenceSize; remaining;) {
                 const size_t n = min(remaining, sizeof(uploadBuffer));
-                if (!receiveFirmwareBytes(request, uploadBuffer, n) || !sha.add(uploadBuffer, n)) return ESP_FAIL;
+                if (!input.receive(uploadBuffer, n) || !sha.add(uploadBuffer, n))
+                    return input.reply("400 Bad Request", "Le transfert du fichier de référence a été interrompu.");
                 remaining -= n;
             }
-            if (!sha.matches()) return sendText(request, "400 Bad Request", "Le fichier a changé. Aucune écriture.");
+            if (!sha.matches()) return input.reply("400 Bad Request", "Le fichier a changé. Aucune écriture.");
         }
-        if (!powerForWrite()) return lowSupply(request);
+        if (!powerForWrite()) return input.reply("503 Service Unavailable", powerError);
         if (esp_ota_set_boot_partition(copy) != ESP_OK)
-            return sendText(request, "500 Internal Server Error", "Impossible de sélectionner la copie vérifiée.");
-        return queueRestart(request);
+            return input.reply("500 Internal Server Error", "Impossible de sélectionner la copie vérifiée.");
+        return input.restarted();
     }
     if (!isOtaApp(destination) || destination->address == running->address)
-        return sendText(request, "409 Conflict", "Aucun emplacement OTA distinct disponible.");
-    if (!restore && !headerEquals(request, "X-Venti-Replace", "oui"))
-        return sendText(request, "409 Conflict", "Autorise explicitement le remplacement de l’ancienne application.");
+        return input.reply("409 Conflict", "Aucun emplacement OTA distinct disponible.");
     constexpr size_t headerLength = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) +
                                     sizeof(esp_app_desc_t);
-    const size_t total = request->content_len;
-    if (total <= headerLength || total > destination->size) {
-        return sendText(request, "400 Bad Request", "La taille de l’image est incompatible avec l’emplacement OTA.");
-    }
-    if (!receiveFirmwareBytes(request, uploadBuffer, headerLength)) return ESP_FAIL;
-    if (!imageHeaderMatches(uploadBuffer)) {
-        return sendText(request, "400 Bad Request", "En-tête incompatible avec cette carte.");
-    }
+    const size_t total = input.length;
+    if (total <= headerLength || total > destination->size)
+        return input.reply("400 Bad Request", "La taille de l’image est incompatible avec l’emplacement OTA.");
+    if (!input.receive(uploadBuffer, headerLength))
+        return input.reply("400 Bad Request", "En-tête du firmware incomplet.");
+    if (!imageHeaderMatches(uploadBuffer))
+        return input.reply("400 Bad Request", "En-tête incompatible avec cette carte.");
 
-    if (!powerForWrite()) return lowSupply(request);
+    if (!powerForWrite()) return input.reply("503 Service Unavailable", powerError);
     esp_ota_handle_t update;
-    if (esp_ota_begin(destination, OTA_WITH_SEQUENTIAL_WRITES, &update) != ESP_OK) {
-        return sendText(request, "500 Internal Server Error", "L’écriture OTA n’a pas pu commencer.");
-    }
+    if (esp_ota_begin(destination, OTA_WITH_SEQUENTIAL_WRITES, &update) != ESP_OK)
+        return input.reply("500 Internal Server Error", "L’écriture OTA n’a pas pu commencer.");
 
-    esp_err_t written = esp_ota_write(update, uploadBuffer, headerLength);
-    size_t remaining = total - headerLength;
-    const int64_t deadline = esp_timer_get_time() + 120000000LL;
-    while (written == ESP_OK && remaining > 0) {
-        const size_t count = min(remaining, sizeof(uploadBuffer));
-        if (esp_timer_get_time() > deadline || !receiveFirmwareBytes(request, uploadBuffer, count)) {
+    size_t written = 0;
+    for (size_t count = headerLength; written < total; count = min(total - written, sizeof(uploadBuffer))) {
+        if (written && !input.receive(uploadBuffer, count)) {
             esp_ota_abort(update);
-            return ESP_FAIL;
+            return input.reply("400 Bad Request", "Le transfert du firmware a été interrompu.");
         }
         if (!powerSampleOK()) {
             esp_ota_abort(update);
-            return lowSupply(request);
+            return input.reply("503 Service Unavailable", powerError);
         }
-        written = esp_ota_write(update, uploadBuffer, count);
-        remaining -= count;
+        if (esp_ota_write(update, uploadBuffer, count) != ESP_OK) {
+            esp_ota_abort(update);
+            return input.reply("500 Internal Server Error", "L’écriture a échoué. La version en cours reste active.");
+        }
+        written += count;
+        input.progress("ecriture", written, total);
     }
-    if (written != ESP_OK) {
-        esp_ota_abort(update);
-        return sendText(request, "500 Internal Server Error", "L’écriture a échoué. La version en cours reste active.");
-    }
-    if (esp_ota_end(update) != ESP_OK) {
-        return sendText(request, "400 Bad Request", "L’ESP32 a rejeté l’image.");
-    }
+    input.progress("verification", written, total);
+    if (esp_ota_end(update) != ESP_OK)
+        return input.reply("400 Bad Request", "L’ESP32 a rejeté l’image.");
     if (restore) {
         bool exact = false;
         if (checkReference(destination, exact) != ESP_OK || !exact)
-            return sendText(request, "400 Bad Request", "La copie écrite diffère de l’original. Démarrage inchangé.");
+            return input.reply("400 Bad Request", "La copie écrite diffère de l’original. Démarrage inchangé.");
     }
-    if (!powerForWrite()) return lowSupply(request);
-    if (esp_ota_set_boot_partition(destination) != ESP_OK) {
-        return sendText(request, "500 Internal Server Error", "L’image n’a pas pu être sélectionnée pour le démarrage.");
-    }
-    return queueRestart(request);
+    if (!powerForWrite()) return input.reply("503 Service Unavailable", powerError);
+    if (esp_ota_set_boot_partition(destination) != ESP_OK)
+        return input.reply("500 Internal Server Error", "L’image n’a pas pu être sélectionnée pour le démarrage.");
+    return input.restarted();
 }
 
 #include "Distribution.h"
 #include "Historique.h"
 #include "ProbeClient.h"
+
+#if CONFIG_IDF_TARGET_ESP32
+static esp_err_t requestBluetoothStart(httpd_req_t *request) {
+    if (const auto *rejection = localActionRejection(request))
+        return sendText(request, "403 Forbidden", rejection->message);
+    if (request->content_len || motorBusy || firmwareMaintenance || restartScheduled)
+        return sendText(request, "409 Conflict", "Démarrage Bluetooth indisponible.");
+    auto expected = BluetoothActivation::Off;
+    if (!bluetoothActivation.compare_exchange_strong(expected, BluetoothActivation::Requested))
+        return sendText(request, "409 Conflict", "Démarrage Bluetooth déjà demandé.");
+    return sendText(request, "202 Accepted", "Démarrage Bluetooth demandé.");
+}
+#endif
+
+static bool waitForProbeIdle() {
+#if CONFIG_IDF_TARGET_ESP32
+    const int64_t deadline = esp_timer_get_time() + 25000000;
+    while (probeBusy) {
+        if (esp_timer_get_time() >= deadline) return false;
+        delay(20);
+    }
+#endif
+    return true;
+}
+
+static void wakeProbeAfterMaintenance() {
+#if CONFIG_IDF_TARGET_ESP32
+    if (probeTask) xTaskNotifyGive(probeTask);
+#endif
+}
 
 static esp_err_t measures(httpd_req_t *request) {
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
@@ -444,7 +488,7 @@ static esp_err_t measures(httpd_req_t *request) {
     snprintf(json, sizeof(json), "{\"interieur\":{\"temperature_C\":%s,\"humidite_pct\":%s},"
              "\"exterieur\":{\"temperature_C\":%s,\"humidite_pct\":%s},\"thermistance\":{\"temperature_C\":%s},"
              "\"ventilateur_tr_min\":%s,\"mode\":\"%s\"}",
-             inside, humidityInside, outside, humidityOutside, panel, rpm, regulationStatus().mode);
+             inside, humidityInside, outside, humidityOutside, panel, rpm, modeName(regulationStatus().mode));
     return httpd_resp_sendstr(request, json);
 #else
     return httpd_resp_sendstr(request, "{\"interieur\":null,\"exterieur\":null,\"thermistance\":null,"
@@ -459,7 +503,9 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     char query[32];
     const bool dashboard = httpd_req_get_url_query_str(request, query, sizeof(query)) == ESP_OK &&
                            strcmp(query, "vue=accueil") == 0;
-    char inside[96], intake[96], json[1200];
+    // Both views are served by the same HTTP task. The complete diagnostic streams in sections.
+    static char json[3000];
+    char inside[96], intake[96];
     portENTER_CRITICAL(&sampleLock);
     const unsigned long measured = lastSampleTime;
     const unsigned long sequence = sampleSequence, duration = lastSampleDuration;
@@ -504,7 +550,7 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
              "\"analogique\":{\"panneau_C\":%s,\"exterieur_C\":%s,\"alimentation_V\":%s,\"gpio33_mV\":%u,\"alimentation_etalonnage\":%s,"
              "\"ligne_12V_V\":%s,\"gpio34_mV\":%s,\"ligne_12V_etalonnage\":%s},"
              "\"ventilateur_tr_min\":%s,\"etat_gpio25\":%d,\"repos_moteur_configure\":%s,\"sous_tension_detectee\":%s,"
-             "\"essai_moteur\":%s,\"consigne_pct\":%u,\"reste_essai_s\":%u,\"etat_moteur\":\"%s\","
+             "\"essai_moteur\":%s,\"regulation_moteur\":%s,\"consigne_pct\":%u,\"reste_essai_s\":%u,\"etat_moteur\":\"%s\","
              "\"i2c\":{\"hz\":%u,\"0x44\":\"%s\",\"0x45\":\"%s\",\"age_ms\":%lu,\"timeout_ms\":%u,"
              "\"initialise\":%s,\"hz_configures\":%s,"
              "\"gpio_sda\":%d,\"gpio_scl\":%d,\"gpio12_configure_bas\":%s,"
@@ -516,15 +562,27 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
              railV, railPinMv, railDividerRatio > 0 ? "true" : "false",
              speed, gpio25, motorIdleConfigured && !motorBusy ? "true" : "false",
              stockPowerLow(supply, gpio25 == HIGH) ? "true" : "false",
-             motorBusy ? "true" : "false", motorPercent.load(), secondsLeft(), motorStatus.load(),
+             motorManual ? "true" : "false", motorBusy && !motorManual ? "true" : "false",
+             motorPercent.load(), secondsLeft(), motorStatus.load(),
              unsigned(frequency), result44.last().status, result45.last().status, age, unsigned(sensorTimeoutMs),
              busInitialized ? "true" : "false", configuredHz,
              int(profile.sda), int(profile.scl), sensorPowerPinConfigured ? "true" : "false",
              sda, scl, sequence, measured, releasedSda, releasedScl, duration);
     if (length < 0 || size_t(length) >= sizeof(json))
         return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
+    if (dashboard) {
+        char radio[520], probe[720], regulation[390];
+        formatRadioStatus(radio, sizeof(radio));
+        formatProbeStatus(probe, sizeof(probe));
+        formatRegulation(regulation, sizeof(regulation));
+        const int tail = snprintf(json + length, sizeof(json) - length,
+                                  "},\"radio\":%s,\"probe\":%s,\"regulation\":%s}", radio, probe, regulation);
+        if (tail < 0 || size_t(length) + size_t(tail) >= sizeof(json))
+            return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
+        return httpd_resp_sendstr(request, json);
+    }
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK) return ESP_FAIL;
-    if (!dashboard) {
+    {
         if (httpd_resp_sendstr_chunk(request, ",\"detail\":{\"0x44\":") != ESP_OK) return ESP_FAIL;
         formatSensorDiagnostic(json, sizeof(json), result44);
         if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
@@ -543,7 +601,7 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
             httpd_resp_sendstr_chunk(request, "},\"journal_moteur\":") != ESP_OK) return ESP_FAIL;
         formatMotorLog(json, sizeof(json));
         if (httpd_resp_sendstr_chunk(request, json) != ESP_OK) return ESP_FAIL;
-    } else if (httpd_resp_sendstr_chunk(request, "}") != ESP_OK) return ESP_FAIL;
+    }
     if (httpd_resp_sendstr_chunk(request, ",\"radio\":") != ESP_OK) return ESP_FAIL;
     formatRadioStatus(json, sizeof(json));
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
@@ -562,37 +620,6 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
 #endif
 }
 
-static esp_err_t partitions(httpd_req_t *request) {
-    OtaLock lock;
-    if (!lock) return sendText(request, "409 Conflict", "Retour en cours.");
-    httpd_resp_set_type(request, "text/plain; charset=utf-8");
-    const auto *running = esp_ota_get_running_partition();
-    const auto *next = esp_ota_get_next_update_partition(nullptr);
-    auto iterator = esp_partition_find(ESP_PARTITION_TYPE_ANY, ESP_PARTITION_SUBTYPE_ANY, nullptr);
-    while (iterator) {
-        const auto *entry = esp_partition_get(iterator);
-        char line[132];
-        const int length = snprintf(line, sizeof(line), "%s | type %02x:%02x | adresse 0x%08lx | %lu octets%s%s\n",
-                                    entry->label, unsigned(entry->type), unsigned(entry->subtype),
-                                    static_cast<unsigned long>(entry->address), static_cast<unsigned long>(entry->size),
-                                    entry == running ? " | application active" : "",
-                                    entry == next ? " | destination OTA" : "");
-        if (httpd_resp_send_chunk(request, line, length) != ESP_OK) {
-            esp_partition_iterator_release(iterator);
-            return ESP_FAIL;
-        }
-        iterator = esp_partition_next(iterator);
-    }
-    const esp_partition_t *copy = nullptr;
-    const bool readable = findReference(&copy) == ESP_OK;
-    char report[192];
-    snprintf(report, sizeof(report), "reference=%s\nessai=%s\nretour_sdk=%s\ntaille_reference=%u\nretour_arme=non\nmode_retour=aucun\nvalidation=automatique\n",
-             !readable ? "erreur" : copy ? copy->label : "absente", pendingVerification() ? "oui" : "non",
-             esp_ota_check_rollback_is_possible() ? "oui" : "non", unsigned(referenceSize));
-    if (httpd_resp_sendstr_chunk(request, report) != ESP_OK) return ESP_FAIL;
-    return httpd_resp_send_chunk(request, nullptr, 0);
-}
-
 void setup() {
     Serial.begin(115200);
     Serial.printf("VentiDiagnostic %s - reset %d\n", VENTI_VERSION, int(esp_reset_reason()));
@@ -607,7 +634,9 @@ void setup() {
     tachometerReady = startTachometer();
     prepareMotorTest();
     readRadioName();
+    restoreLocalHistory();
     loadProbeSettings();
+    restoreProbeHistory();
     loadTemperatureTarget();
 #endif
 
@@ -620,18 +649,23 @@ void setup() {
     if (!WiFi.mode(WIFI_AP) || !WiFi.softAP(networkName, VENTI_ACCESS_KEY, 6, false, 2)) return;
 #endif
 #if CONFIG_IDF_TARGET_ESP32
-    configTzTime("UTC0", "pool.ntp.org");
+    configTzTime("CET-1CEST,M3.5.0/2,M10.5.0/3", "probe.lan", "pool.ntp.org");
     if (xTaskCreate(probeWorker, "venti-probe", 6144, nullptr, 1, &probeTask) != pdPASS)
         probeState.status = "memoire";
 #endif
-    snprintf(otaBootId, sizeof(otaBootId), "%08lx", static_cast<unsigned long>(esp_random()));
+    const uint32_t bootId = esp_random();
+    snprintf(otaBootId, sizeof(otaBootId), "%08lx", static_cast<unsigned long>(bootId));
+#if CONFIG_IDF_TARGET_ESP32
+    beginBluetoothBootTrace(bootId);
+    if (bluetoothGuarded) radioStatus.state = "suspendu";
+#endif
     const esp_timer_create_args_t timerConfig = {
         .callback = [](void *) { ESP.restart(); },
         .name = "venti-restart",
     };
     if (esp_timer_create(&timerConfig, &restartTimer) != ESP_OK) return;
 
-    const httpd_uri_t routes[] = {
+    static const httpd_uri_t routes[] = {
         {"/", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/", homePage); }, nullptr},
         {"/mesures", HTTP_GET, measures, nullptr},
         {"/mesure", HTTP_GET, measures, nullptr},
@@ -641,15 +675,22 @@ void setup() {
         {"/reboot", HTTP_POST, rebootDevice, nullptr},
 #if CONFIG_IDF_TARGET_ESP32
         {"/reglages/probe", HTTP_POST, saveProbeSettings, nullptr},
+        {"/api/probe/stations", HTTP_POST, probeStationsResponse, nullptr},
+        {"/api/debug/bluetooth", HTTP_GET, bluetoothBootTraceResponse, nullptr},
+        {"/reglages/bluetooth/reessayer", HTTP_POST, requestBluetoothStart, nullptr},
         {"/reglages/consigne", HTTP_POST, saveTemperatureTarget, nullptr},
+        {"/reglages/priorite-interieure", HTTP_POST, saveIndoorPriority, nullptr},
         {"/api/probe/series", HTTP_GET, probeSeriesStatus, nullptr},
+        {"/api/probe/diagnostic", HTTP_GET, probeExchangeResponse, nullptr},
         {"/historique", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/historique", historyPage); }, nullptr},
         {"/api/historique/venti", HTTP_GET, localHistoryResponse, nullptr},
         {"/api/historique/probe", HTTP_GET, probeHistoryResponse, nullptr},
 #endif
         {"/moteur", HTTP_POST, manualMotor, nullptr},
-        {"/partitions", HTTP_GET, partitions, nullptr},
         {"/api/update/status", HTTP_GET, updateStatus, nullptr},
+        {"/api/update/transfer", HTTP_GET, firmwareProgressResponse, nullptr},
+        {"/api/update/transfer", HTTP_POST, beginFirmwareTransfer, nullptr},
+        {"/api/update/block", HTTP_POST, appendFirmwareBlock, nullptr},
         {"/update", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/update", installPage); }, nullptr},
         {"/update", HTTP_POST, uploadFirmware, nullptr},
         {"/update/check", HTTP_POST, githubUpdate, nullptr},
@@ -660,6 +701,7 @@ void setup() {
         {"/boisurel", HTTP_POST, uploadFirmware, nullptr},
         {"/revenir", HTTP_POST, restorePrevious, nullptr},
     };
+    transferMutex = xSemaphoreCreateMutex();
     httpd_handle_t server = nullptr;
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.max_uri_handlers = sizeof(routes) / sizeof(routes[0]);
@@ -669,7 +711,18 @@ void setup() {
     config.lru_purge_enable = true;
     if (httpd_start(&server, &config) != ESP_OK) return;
     for (const auto &route : routes) {
-        if (httpd_register_uri_handler(server, &route) != ESP_OK) {
+        httpd_uri_t registered = route;
+        if (route.handler != updateStatus && route.handler != firmwareProgressResponse &&
+            route.handler != appendFirmwareBlock) {
+            registered.user_ctx = const_cast<httpd_uri_t *>(&route);
+            registered.handler = [](httpd_req_t *request) -> esp_err_t {
+                if (firmwareMaintenance) return firmwareMaintenanceUnavailable(request);
+                const auto *original = static_cast<const httpd_uri_t *>(request->user_ctx);
+                request->user_ctx = original->user_ctx;
+                return original->handler(request);
+            };
+        }
+        if (httpd_register_uri_handler(server, &registered) != ESP_OK) {
             httpd_stop(server);
             return;
         }
@@ -689,7 +742,7 @@ void setup() {
 // USB-only bench commands exercise the same HTTP handlers as the browser.
 static void benchRequest(char command, size_t imageLength) {
     const bool upload = command == 'u';
-    const char *path = upload ? "/firmware" : command == 'p' ? "/partitions" : "/";
+    const char *path = upload ? "/firmware" : "/";
     const auto *image = upload ? esp_ota_get_running_partition() : nullptr;
     if (upload && (!image || imageLength == 0 || imageLength > image->size)) {
         Serial.println("BENCH: image indisponible");
@@ -732,27 +785,74 @@ static void benchRequest(char command, size_t imageLength) {
 }
 #endif
 
+#if CONFIG_IDF_TARGET_ESP32
+static bool startupOtaIdle() {
+    if (restartScheduled || firmwareMaintenance ||
+        (transferMutex && xSemaphoreTake(transferMutex, 0) != pdTRUE)) return false;
+    bool idle = false;
+    if (!transferStream) {
+        OtaLock ota;
+        idle = bool(ota) && !restartScheduled;
+    }
+    if (transferMutex) xSemaphoreGive(transferMutex);
+    return idle;
+}
+
+static void bluetoothStartupWorker(void *) {
+    startRadioReceiver();
+    retainedBluetoothTrace.finished = true;
+    bluetoothStarting = false;
+    wakeProbeAfterMaintenance();
+    vTaskDelete(nullptr);
+}
+#endif
+
 void loop() {
     acceptBootWhenReady();
 #if CONFIG_IDF_TARGET_ESP32
-    static unsigned long lastAnalogAt, wifiReadyAt;
-    static bool radioStarted;
+    static unsigned long lastAnalogAt, bluetoothStartedAt;
     const unsigned long now = millis();
     if (now - lastAnalogAt >= 1000) {
         lastAnalogAt = now;
         sampleDashboardAnalog();
     }
-    if (!radioStarted) {
-        if (!webAddress()) wifiReadyAt = 0;
-        else if (!wifiReadyAt) wifiReadyAt = now;
-        else if (now - wifiReadyAt >= 10000) {
-            radioStarted = true;
-            Serial.printf("Demarrage BLE - RAM libre %u octets\n", unsigned(esp_get_free_heap_size()));
-            startRadioReceiver();
-            Serial.printf("Retour initialisation BLE - RAM libre %u octets\n", unsigned(esp_get_free_heap_size()));
+    if (bluetoothActivation == BluetoothActivation::Requested) {
+        const bool ready = !motorBusy && webAddress() && startupOtaIdle();
+        const bool wasStarting = bluetoothStarting.exchange(ready);
+        if (!ready && wasStarting) wakeProbeAfterMaintenance();
+        if (ready && !probeBusy) {
+            bluetoothActivation = BluetoothActivation::Started;
+            bluetoothStartedAt = now;
+            portENTER_CRITICAL(&bluetoothTraceLock);
+            resetBluetoothBootTrace(currentBluetoothBootId);
+            bluetoothGuarded = false;
+            portEXIT_CRITICAL(&bluetoothTraceLock);
+            portENTER_CRITICAL(&radioLock);
+            radioStatus.state = "initialisation";
+            portEXIT_CRITICAL(&radioLock);
+            if (xTaskCreate(bluetoothStartupWorker, "venti-ble", 6144, nullptr, 1, nullptr) != pdPASS) {
+                recordBluetoothMemory();
+                markBluetoothBoot(BluetoothBootStage::Device, BluetoothBootPhase::Failed, ESP_ERR_NO_MEM);
+                retainedBluetoothTrace.finished = true;
+                portENTER_CRITICAL(&radioLock);
+                radioStatus.state = "erreur";
+                portEXIT_CRITICAL(&radioLock);
+                bluetoothStarting = false;
+                wakeProbeAfterMaintenance();
+            }
         }
     }
-    pollRadioReceiver();
+    if (bluetoothActivation == BluetoothActivation::Started && !bluetoothStarting) pollRadioReceiver();
+    if (bluetoothActivation == BluetoothActivation::Started && bluetoothStarting && now - bluetoothStartedAt >= 15000UL &&
+        !firmwareMaintenance && !motorBusy && !restartScheduled) {
+        OtaLock ota;
+        if (ota && bluetoothStarting && !firmwareMaintenance && !motorBusy && !restartScheduled) {
+            retainedBluetoothTrace.guarded = true;
+            __sync_synchronize();
+            restartScheduled = true;
+            ESP.restart();
+        }
+    }
     sampleLocalHistory();
 #endif
 #if VENTI_DHCP
@@ -766,7 +866,7 @@ void loop() {
     if (Serial.available()) {
         const char command = Serial.read();
         if (command == 'i') Serial.println(webAddress());
-        if (command == 'g' || command == 'p') benchRequest(command, 0);
+        if (command == 'g') benchRequest(command, 0);
         if (command == 'u') benchRequest(command, Serial.parseInt());
     }
 #endif

@@ -9,6 +9,76 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.4.32
+
+Le repère 3 indique la sonde utilisée par le moteur, avec l’identifiant de la station quand la mesure vient de Probe. Le lien « Requêtes et réponses Probe » affiche la dernière requête pour les stations, les mesures actuelles et l’historique, avec le code HTTP et jusqu’à 1 024 octets du corps reçu pour chaque réponse. Les mesures actuelles sont décodées au fil de la réception.
+
+## Version 0.4.31
+
+Sur l’accueil, le repère 3 indique la source de température intérieure retenue pour le pilotage du moteur et la valeur utilisée.
+
+## Version 0.4.30
+
+Le Bluetooth est à l’arrêt à chaque démarrage, y compris après un plantage. Il se lance uniquement via le bouton « Démarrer le Bluetooth » sur l’accueil. Les traces du dernier essai restent consultables après un redémarrage logiciel.
+
+## Version 0.4.29
+
+L’historique local couvre 72 heures avec un point par minute sur la dernière heure, un point toutes les cinq minutes jusqu’à 24 heures et un point par heure au-delà. La consigne est enregistrée à chaque changement et tracée en escalier. Les récapitulatifs et les changements récents sont conservés en mémoire RTC lors d’un redémarrage logiciel.
+
+L’accueil permet de choisir l’ordre des sources de température intérieure pour le moteur. Par défaut, la centrale essaie la sonde sans fil, puis la filaire, puis Probe. Elle utilise la première mesure disponible et récente et affiche la source retenue.
+
+La centrale libère la mémoire du contrôleur Bluetooth classique pour le mode BLE. Le démarrage de la pile radio s’exécute dans une tâche séparée. Si cette initialisation reste bloquée pendant 15 secondes, la centrale attend la fin de toute opération moteur ou mise à jour avant de redémarrer en suspendant la radio.
+
+Le relevé de la table des partitions est [conservé dans la documentation](doc/README.md#mémoire-observée-sur-la-centrale). Les vérifications de mémoire utilisées pour la mise à jour et la récupération restent intégrées à ces opérations.
+
+## Version 0.4.28
+
+L’historique local enregistre les mesures disponibles dans chaque créneau de cinq minutes dès leur réception. La centrale conserve les 16 derniers créneaux lors d’un redémarrage logiciel et peut accumuler jusqu’à 72 heures en fonctionnement continu.
+
+Le formulaire Probe consulte `/api/stations` sur le serveur saisi et propose les identifiants dans un menu déroulant. La centrale effectue cette recherche en arrière-plan.
+
+Le délai de contrôle du compte-tours démarre à l’application du PWM demandé, avec un arrêt au plus tard huit secondes après la mise sous tension en l’absence de rotation. Les défauts d’alimentation et la perte de liaison restent surveillés pendant l’essai.
+
+Le diagnostic Bluetooth détaille le démarrage du contrôleur et de Bluedroid, avec un relevé de mémoire avant l’initialisation. Après un plantage pendant cette initialisation, la centrale suspend le Bluetooth au redémarrage suivant. L’accueil permet de relancer un essai à l’arrêt du moteur.
+
+## Version 0.4.27
+
+Le mode saisonnier est calculé à 19 h, heure de Paris. Si la centrale ou les données sont indisponibles à 19 h, le calcul est effectué dès que possible avant minuit. Le ventilateur reste au repos en mode équilibre lorsque la moyenne extérieure des 72 dernières heures est à ±0,6 °C de la consigne intérieure, bornes comprises. Les dates des requêtes Probe restent en UTC.
+
+## Version 0.4.26
+
+La centrale espace les tentatives de récupération de l’historique Probe d’au moins une heure, y compris après un redémarrage logiciel. Elle remplace le graphique après une réponse complète de la station contenant des mesures passées utilisables. Le dernier historique valide et l’heure de tentative sont conservés en mémoire RTC lors d’un redémarrage logiciel. La première récupération alimente de nouveau l’historique après une coupure d’alimentation.
+
+Le mode saisonnier est calculé dès que la consigne et les trois tranches de 24 h de température extérieure sont disponibles, puis au plus une fois toutes les 24 h. La décision et les valeurs utilisées sont enregistrées avec les réglages. La consigne courante continue à régler le déclenchement du ventilateur. Si le dernier historique a plus de trois heures, la régulation automatique attend le retour de données récentes.
+
+## Version 0.4.25
+
+L’écran de mise à jour affiche une seule barre pour les étapes successives. Pendant l’installation, son pourcentage suit les octets écrits en mémoire par la centrale.
+
+## Version 0.4.24
+
+Chaque requête d’historique Probe fournit `startDate`, `endDate` et `stepCount=200` pour la fenêtre de −72 h à +24 h. Le tableau accepte aussi le cas où Probe renvoie les deux bornes. Le plafond de taille de l’historique lu en continu passe à 64 Kio.
+
+## Version 0.4.23
+
+L’historique Probe est décodé au fil de la réception dans son tableau numérique. La centrale conserve le dernier historique valide jusqu’à ce qu’elle ait reçu et validé la réponse complète de la station.
+
+L’horloge UTC utilise `probe.lan` comme serveur NTP principal et `pool.ntp.org` en secours. Tant qu’elle n’est pas à l’heure, l’historique s’appuie sur la date du relevé Probe le plus récent.
+
+Pendant un transfert de firmware, le mode maintenance garde les routes d’envoi et de suivi accessibles. Il laisse la requête Probe en cours terminer avant d’allouer le tampon de transfert. Les autres pages répondent « Mise à jour en cours ». En cas d’échec ou d’interruption, les pages et la collecte Probe reprennent automatiquement.
+
+## Version 0.4.22
+
+Le Bluetooth attend au moins 30 secondes après l’obtention d’une adresse IP. Un transfert de firmware en cours ou un redémarrage prévu diffère son lancement. `/api/debug/bluetooth` affiche les étapes d’initialisation Bluetooth enregistrées pendant le démarrage précédent.
+
+## Version 0.4.21
+
+La régulation reprend le mode saisonnier calculé avec Probe. En chauffage, le ventilateur utilise l’air sous les tuiles quand il est plus chaud que l’intérieur et que l’intérieur est sous la consigne +2 °C. En rafraîchissement, il l’utilise quand il est plus frais et que l’intérieur est au-dessus de la consigne −2 °C. La commande augmente de 10 points de PWM par degré d’écart, dans la plage validée de 15 à 50 %. L’essai manuel prend temporairement la main.
+
+L’écran de mise à jour affiche l’avancement de l’envoi et le pourcentage réellement écrit en mémoire. L’installation s’exécute dans une tâche dédiée et l’interface revient à l’accueil dès qu’elle détecte le nouveau démarrage.
+
+`/historique` réunit sur un graphique les 72 dernières heures et les 24 prochaines. Vitesse moteur, irradiance, température sous les tuiles, température intérieure de la centrale et consigne sont cochées à l’ouverture. Les relevés de la centrale démarrent au redémarrage. La partie future affiche les prévisions disponibles de Probe et prolonge la consigne courante.
+
 ## Version 0.4.20
 
 L’accueil utilise `/api/mesures/details?vue=accueil`, qui omet les journaux lourds et lit les entrées analogiques échantillonnées en arrière-plan. Après des erreurs de lecture, la page conserve les dernières valeurs avec l’indication « Connexion interrompue » et espace les nouvelles tentatives hors essai moteur. Le diagnostic complet reste sur `/api/mesures/details`.
@@ -102,9 +172,9 @@ L’accueil affiche les températures, l’humidité, le régime et les mesures 
 | `/` | Tableau de bord et essai moteur |
 | `/api/mesures`, `/mesures` et `/mesure` | Mesures instantanées et mode |
 | `/api/mesures/details` | Diagnostic complet, dont les objets `i2c`, `radio`, `probe` et `regulation` |
-| `/historique` | Graphiques Probe et Venti’Connect sur 72 h |
+| `/historique` | Graphique des relevés et prévisions, de −72 h à +24 h |
 | `/update` | Envoi d’un fichier local ou téléchargement depuis GitHub |
-| `/firmware` et `/partitions` | Récupération et état de la mémoire |
+| `/firmware` | Mise à jour et récupération |
 | `/reboot` | Page de redémarrage en GET, redémarrage effectif en POST |
 
 Le démarrage se valide automatiquement une fois les routes enregistrées et l’alimentation jugée suffisante. Il n’y a plus de confirmation à saisir ni de basculement programmé après 120 secondes. Une panne réseau peut laisser une carte inaccessible. Voir les [précautions et le format de distribution](doc/mise-a-jour.md).

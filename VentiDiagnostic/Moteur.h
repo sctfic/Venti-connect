@@ -1,7 +1,7 @@
 #pragma once
 
-// Manual test only. Never restore a setpoint from NVS or an earlier session.
 static std::atomic<bool> motorBusy{false};
+static std::atomic<bool> motorManual{false};
 static std::atomic<unsigned> motorPercent{0};
 static std::atomic<const char *> motorStatus{"arrêt"};
 static constexpr unsigned minTestPercent = 15, maxTestPercent = 50;
@@ -16,12 +16,17 @@ static_assert(!validSetpoint(14) && validSetpoint(15) && validSetpoint(50) && !v
 static SemaphoreHandle_t motorMutex;
 static bool motorAvailable;
 static bool stopRequested;
-static unsigned long lastContact, motorStart, rampTick;
+static bool motorMaintenance;
+static bool automaticFault;
+static unsigned long automaticHoldUntil;
+static unsigned automaticPercent();
+static unsigned long lastContact, motorStart, rampTick, commandedPwmAt;
+static bool rotationSeen;
 static std::atomic<unsigned long> changedAt{0};
 static constexpr unsigned long testDuration = 30000UL;
 static unsigned secondsLeft() {
     const unsigned long elapsed = millis() - changedAt.load();
-    return !motorBusy || elapsed >= testDuration ? 0 : (testDuration - elapsed + 999UL) / 1000UL;
+    return !motorManual || elapsed >= testDuration ? 0 : (testDuration - elapsed + 999UL) / 1000UL;
 }
 static unsigned actualDuty;
 static bool powered;
@@ -90,12 +95,16 @@ static bool setMotorDuty(unsigned duty) {
 
 static void stopMotor(const char *reason) {
     auto event = motorHardwareEvent(reason);
+    if (motorManual) automaticHoldUntil = millis() + 3000;
     const bool zero = setMotorDuty(0);
     delay(20);
     const bool off = gpio_set_level(GPIO_NUM_15, 1) == ESP_OK;
     powered = false;
+    rotationSeen = false;
+    commandedPwmAt = 0;
     actualDuty = 0;
     motorPercent = 0;
+    motorManual = false;
     stopRequested = false;
     motorStatus = zero && off ? reason : "défaut de sortie";
     event.reason = motorStatus.load();
@@ -104,21 +113,33 @@ static void stopMotor(const char *reason) {
     motorBusy = !off; // keep retrying a failed power-off and block OTA
 }
 
+static void motorFault(const char *reason) {
+    if (!motorManual) automaticFault = true;
+    stopMotor(reason);
+}
+
+static void motorSupplyStopped(const char *reason) {
+    if (!motorManual) automaticHoldUntil = millis() + 15000;
+    stopMotor(reason);
+}
+
 static void stepMotor() {
     const unsigned long now = millis();
     if (stopRequested || !motorAvailable) { stopMotor("arrêt manuel"); return; }
-    if (now - lastContact >= 6000UL || WiFi.status() != WL_CONNECTED) { stopMotor("liaison perdue"); return; }
-    if (now - changedAt.load() >= testDuration) { stopMotor("fin de l’essai"); return; }
+    if (motorManual) {
+        if (now - lastContact >= 6000UL || WiFi.status() != WL_CONNECTED) { stopMotor("liaison perdue"); return; }
+        if (now - changedAt.load() >= testDuration) { stopMotor("fin de l’essai"); return; }
+    }
     const int rpm = fanRpm.load();
-    if (!tachometerReady || rpm < 0) { stopMotor("compte-tours indisponible"); return; }
+    if (!tachometerReady || rpm < 0) { motorFault("compte-tours indisponible"); return; }
     motorInput25 = digitalRead(25);
-    if (motorInput25 != HIGH) { stopMotor("entrée 25 inactive"); return; }
+    if (motorInput25 != HIGH) { motorSupplyStopped("entrée 25 inactive"); return; }
     const unsigned input = analogRead(33);
     motorMainAdc = input;
-    if (input < 1000 || input > 2800) { stopMotor("alimentation hors plage"); return; }
+    if (input < 1000 || input > 2800) { motorSupplyStopped("alimentation hors plage"); return; }
     if (!powered) {
         if (!setMotorDuty(0) || gpio_set_level(GPIO_NUM_15, 0) != ESP_OK) {
-            stopMotor("défaut de commande"); return;
+            motorFault("défaut de commande"); return;
         }
         powered = true;
         motorStart = now;
@@ -128,25 +149,48 @@ static void stepMotor() {
     const unsigned long elapsed = now - motorStart;
     if (elapsed < 500UL) return;
     motorRailAdc = analogRead(34);
-    if (!railOK(motorRailAdc)) { stopMotor("ligne 12 V hors plage"); return; }
-    if (elapsed >= 5000UL && rpm == 0) { stopMotor("aucun retour de rotation"); return; }
+    if (!railOK(motorRailAdc)) { motorFault("ligne 12 V hors plage"); return; }
+    if (actualDuty && rpm > 0) rotationSeen = true;
+    const bool startupExpired = (commandedPwmAt && now - commandedPwmAt >= 5000UL) || elapsed >= 8000UL;
+    if (rpm == 0 && startupExpired) {
+        motorFault(rotationSeen ? "perte du retour de rotation" : "aucun retour de rotation");
+        return;
+    }
     if (actualDuty != 0 && now - rampTick < 250UL) return;
-    const unsigned target = dutyFor(motorPercent.load());
+    const unsigned target = max(300U, dutyFor(motorPercent.load()));
     // Stock software starts at 300 counts and limits upward increments to 150.
     unsigned next = actualDuty == 0 ? 300U : (target < actualDuty + 150U ? target : actualDuty + 150U);
-    if (next != actualDuty && !setMotorDuty(next)) { stopMotor("défaut PWM"); return; }
+    if (next != actualDuty && !setMotorDuty(next)) { motorFault("défaut PWM"); return; }
     if (next != actualDuty) {
         actualDuty = next;
         saveMotorEvent(motorPwmLog, motorHardwareEvent("pwm_applique"));
     }
     rampTick = now;
-    motorStatus = elapsed < 5000UL && rpm == 0 ? "démarrage" : "essai manuel";
+    if (!commandedPwmAt && actualDuty >= target) commandedPwmAt = now;
+    motorStatus = !rotationSeen ? "démarrage" : motorManual ? "essai manuel" : "régulation automatique";
 }
 
 static void motorWorker(void *) {
+    unsigned demand = 0;
+    unsigned long lastClimate = 0;
     for (;;) {
         sampleTachometer();
+        const unsigned long now = millis();
+        if (now - lastClimate >= 1000) {
+            lastClimate = now;
+            demand = automaticReady ? automaticPercent() : 0;
+        }
         if (xSemaphoreTake(motorMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            if (!motorManual && motorAvailable) {
+                if (!demand) automaticFault = false;
+                if (automaticHoldUntil && static_cast<int32_t>(automaticHoldUntil - now) <= 0) automaticHoldUntil = 0;
+                if (!demand || automaticHoldUntil || motorMaintenance || firmwareMaintenance || restartScheduled) {
+                    if (motorBusy) stopMotor(motorMaintenance || firmwareMaintenance ? "maintenance" : "arrêt");
+                } else if (!automaticFault && fanRpm.load() >= 0) {
+                    motorPercent = demand;
+                    motorBusy = true;
+                }
+            }
             if (motorBusy) stepMotor();
             xSemaphoreGive(motorMutex);
         }
@@ -162,6 +206,37 @@ static void prepareMotorTest() {
     if (!motorAvailable) motorStatus = "commande indisponible";
 }
 #endif
+
+// Hold the automatic command off for the duration of a flash or boot selection.
+class MotorMaintenance {
+    bool ready = true;
+#if CONFIG_IDF_TARGET_ESP32
+    bool reserved = false;
+#endif
+public:
+    explicit MotorMaintenance(bool suspend = true) {
+#if CONFIG_IDF_TARGET_ESP32
+        if (!suspend || !motorMutex) return;
+        if (!xSemaphoreTake(motorMutex, pdMS_TO_TICKS(100))) { ready = false; return; }
+        if (motorManual) ready = false;
+        else {
+            motorMaintenance = reserved = true;
+            if (motorBusy) stopMotor("maintenance");
+            ready = !motorBusy;
+        }
+        xSemaphoreGive(motorMutex);
+#endif
+    }
+    ~MotorMaintenance() {
+#if CONFIG_IDF_TARGET_ESP32
+        if (!reserved) return;
+        xSemaphoreTake(motorMutex, portMAX_DELAY);
+        motorMaintenance = false;
+        xSemaphoreGive(motorMutex);
+#endif
+    }
+    explicit operator bool() const { return ready; }
+};
 
 static esp_err_t manualMotor(httpd_req_t *request) {
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -193,10 +268,11 @@ static esp_err_t manualMotor(httpd_req_t *request) {
     const char *error = nullptr;
     bool changed = false;
     if (stop) {
-        if (motorBusy) { stopRequested = true; changed = true; }
-    } else if (!motorAvailable || !tachometerReady || fanRpm.load() < 0) error = "Compte-tours ou commande indisponible.";
-    else if (start && (motorBusy || fanRpm.load() > 0)) error = "Le moteur doit être arrêté.";
-    else if (adjust && (!motorBusy || stopRequested || millis() - lastContact >= 6000UL || !secondsLeft())) error = motorStatus.load();
+        if (motorManual) { stopRequested = true; changed = true; }
+    } else if (motorMaintenance || restartScheduled) error = "Maintenance en cours.";
+    else if (!motorAvailable || !tachometerReady || fanRpm.load() < 0) error = "Compte-tours ou commande indisponible.";
+    else if (start && (motorManual || (!motorBusy && fanRpm.load() > 0))) error = "Essai en cours ou moteur encore en rotation.";
+    else if (adjust && (!motorManual || stopRequested || millis() - lastContact >= 6000UL || !secondsLeft())) error = motorStatus.load();
     else {
         lastContact = millis();
         // An unchanged heartbeat keeps the link alive without extending the test.
@@ -204,7 +280,7 @@ static esp_err_t manualMotor(httpd_req_t *request) {
         changed = start || target != motorPercent.load();
         if (changed) changedAt = lastContact;
         if (start) {
-            motorStart = lastContact;
+            if (!powered) motorStart = lastContact;
             motorMainAdc = motorRailAdc = motorInput25 = -1;
             saveMotorEvent(motorPwmLog, {});
             saveMotorEvent(motorStopLog, {});
@@ -212,6 +288,7 @@ static esp_err_t manualMotor(httpd_req_t *request) {
             motorStatus = "essai demandé";
         }
         motorPercent = target;
+        motorManual = true;
         motorBusy = true;
     }
     xSemaphoreGive(motorMutex);

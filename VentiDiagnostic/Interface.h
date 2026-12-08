@@ -35,7 +35,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <nav><a href="/update">Mise à jour et récupération</a></nav></header>
 
 <div class="line"><h1>Ventilation de la maison</h1><div id="fresh" role="status">Lecture des mesures…</div></div>
-<section class="hero"><div class="motor"><p class="caps">Moteur de ventilation</p><h2 id="motion">En attente</h2><p id="rpm">— tr/min</p><p class="note">Mode diagnostic. La régulation automatique est suspendue.</p></div>
+<section class="hero"><div class="motor"><p class="caps">Moteur de ventilation</p><h2 id="motion">En attente</h2><p id="rpm">— tr/min</p></div>
 <svg class="house" viewBox="0 0 500 260" role="img" aria-label="Coupe de la maison. 1 sous les tuiles, 2 au moteur, 3 à l’intérieur.">
 <defs><pattern id="tiles" width="23" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-29)"><path d="M0 0H23V12H0Z" fill="none" stroke="#ffddbf" stroke-width="1.3"/></pattern>
 <path id="blade" d="M306 130C299 127 286 114 296 110Q309 104 308 114L308 128Z" fill="#c4f5da"/></defs>
@@ -57,38 +57,52 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <circle cx="219" cy="97" r="14" fill="#f6d1af"/><circle cx="331" cy="106" r="14" fill="#a1dfd0"/><circle cx="326" cy="199" r="14" fill="#cae4fb"/>
 <g text-anchor="middle" fill="#193f43" font-size="15" font-weight="700"><text x="219" y="102">1</text><text x="331" y="111">2</text><text x="326" y="204">3</text></g></svg></section>
 <section class="cards">
-<article class="box"><h2><span class="point roof">1</span>Sous les tuiles</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Thermistance du panneau</p></article>
-<article class="box"><h2><span class="point inlet">2</span>Air au moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
-<article class="box"><h2><span class="point inside">3</span>Intérieur · filaire</h2><p class="num"><b id="home">—</b> <span>°C</span></p><p class="note" id="homeNote">Air de la maison</p></article>
+<article class="box"><h2><span class="point roof">1</span>Température collecteur thermique</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Thermistance du collecteur</p></article>
+<article class="box"><h2><span class="point inlet">2</span>Sonde de flux moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
+<article class="box"><h2><span class="point inside">3</span><span id="homeSource">Température intérieure</span></h2><p class="num"><b id="home">—</b> <span>°C</span></p><p class="note" id="homeNote">En attente du premier relevé</p></article>
 </section>
-<section class="box details" id="radioPanel" hidden><div class="line"><h2>Sonde intérieure sans fil</h2><small id="radioStatus" role="status">Démarrage du Bluetooth…</small></div>
+<section class="box details" id="radioPanel" hidden><div class="line"><h2>Sonde intérieure sans fil</h2><small id="radioStatus" role="status">Bluetooth à l’arrêt</small></div>
 <dl><div><dt>Température</dt><dd id="radioTemperature">—</dd></div><div><dt>Humidité</dt><dd id="radioHumidity">—</dd></div>
 <div><dt>Pile · valeur brute</dt><dd id="radioBattery">—</dd></div><div><dt>Dernière mesure</dt><dd id="radioAge">—</dd></div>
-<div><dt>Trames valides</dt><dd id="radioFrames">—</dd></div></dl></section>
+<div><dt>Trames valides</dt><dd id="radioFrames">—</dd></div></dl>
+<div class="buttons"><a href="/api/debug/bluetooth">Diagnostic Bluetooth</a>
+<button id="radioRetry" type="button" hidden>Démarrer le Bluetooth</button><p class="note" id="radioRetryMessage" role="status"></p></div></section>
 <section class="box details" id="probePanel" hidden><div class="line"><h2>Météo Probe</h2><small id="probeStatus" role="status">En attente…</small></div>
 <dl><div><dt>Température extérieure</dt><dd id="probeTemperature">—</dd></div><div><dt>Humidité extérieure</dt><dd id="probeHumidity">—</dd></div>
 <div><dt>Dernière mesure</dt><dd id="probeAge">—</dd></div></dl>
-<p class="note"><a href="/api/probe/series">Suivi des séries Probe</a></p>
+<p class="note"><a href="/api/probe/diagnostic">Requêtes et réponses Probe</a> · <a href="/api/probe/series">Suivi des séries Probe</a></p>
 <form id="probeForm" class="details">
 <label for="probeHost">Nom DNS du serveur Probe</label><input id="probeHost" maxlength="95" placeholder="probe.lan" autocomplete="off" spellcheck="false">
-<label for="probeStation">Identifiant de station (facultatif)</label><input id="probeStation" maxlength="63" placeholder="Automatique si une seule station" autocomplete="off" spellcheck="false">
+<label for="probeStation">Station Probe</label><select id="probeStation" style="display:block;width:100%;margin:6px 0 8px;padding:10px;font:inherit"><option value="">Automatique si une seule station</option></select>
+<div id="probeManualField" hidden><label for="probeManualStation">Identifiant de station</label>
+<input id="probeManualStation" maxlength="63" autocomplete="off" spellcheck="false"></div>
+<p class="note" id="probeStationsStatus" role="status"></p>
 <div class="buttons"><button id="probeSave" type="submit">Enregistrer</button><p class="note" id="probeMessage" role="status"></p></div>
 </form></section>
 <section class="box details" id="regulationPanel" hidden>
-<div class="line"><h2>Mode saisonnier</h2><a href="/historique">Graphiques sur 72 h</a></div>
+<div class="line"><h2>Mode saisonnier</h2><a href="/historique">Historique et prévisions</a></div>
 <dl><div><dt>Mode calculé</dt><dd id="seasonMode">—</dd></div>
-<div><dt>Moyenne extérieure sur 72 h</dt><dd id="seasonMean">—</dd></div></dl>
+<div><dt id="seasonMeanLabel">Moyenne extérieure sur 72 h</dt><dd id="seasonMean">—</dd></div></dl>
+<label for="indoorPriority">Priorité des sources intérieures</label>
+<select id="indoorPriority" style="display:block;width:100%;margin:6px 0 8px;padding:10px;font:inherit">
+<option value="0">Sans fil → Filaire → Probe</option>
+<option value="1">Sans fil → Probe → Filaire</option>
+<option value="2">Filaire → Sans fil → Probe</option>
+<option value="3">Filaire → Probe → Sans fil</option>
+<option value="4">Probe → Sans fil → Filaire</option>
+<option value="5">Probe → Filaire → Sans fil</option>
+</select><p class="note" id="indoorPriorityMessage" role="status"></p>
 <form id="targetForm"><label for="temperatureTarget">Température intérieure souhaitée (°C)</label>
 <input id="temperatureTarget" type="number" min="0" max="50" step="0.1" required style="max-width:210px">
 <div class="buttons"><button id="targetSave" type="submit">Enregistrer</button><p class="note" id="targetMessage" role="status"></p></div></form></section>
 <section class="box test"><div class="line"><h2>Essai manuel du moteur</h2><strong id="testRpm">— tr/min</strong><output id="target" for="slider">20 %</output></div>
 <label for="slider">Consigne PWM</label><input type="range" id="slider" min="15" max="50" value="20" step="1" disabled>
-<p class="note">Bouger le curseur démarre le moteur. Chaque nouvelle consigne relance le délai de 30 s. Garde cette page ouverte.</p>
+<p class="note">Le curseur prend la main pendant l’essai. Chaque nouvelle consigne relance le délai de 30 s. Garde cette page ouverte.</p>
 <div class="buttons"><strong id="remaining">Prêt</strong><button id="stop" type="button" disabled>Arrêter</button><p id="motorMsg" role="status">Vérification de la carte…</p></div></section>
 <section class="box details"><div class="line"><h2>Capteurs et alimentation</h2><small>Valeurs brutes et converties</small></div>
 <dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Mesure sur GPIO 33</dt><dd id="supplySense">—</dd></div><div><dt>Tension d’alim moteur</dt><dd><span id="aux">—</span><small id="auxRaw"></small></dd></div>
 <div><dt>Entrée GPIO 25</dt><dd id="input">—</dd></div><div><dt>Sous-tension détectée</dt><dd id="low">—</dd></div><div><dt>Commande moteur</dt><dd id="command">—</dd></div><div><dt>Consigne active</dt><dd id="duty">—</dd></div></dl></section>
-<footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">Mesures JSON</a><a href="/api/mesures/details">Diagnostic JSON</a><a href="/partitions">Mémoire</a><a href="/reboot">Redémarrer</a></nav></footer>
+<footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">Mesures JSON</a><a href="/api/mesures/details">Diagnostic JSON</a><a href="/reboot">Redémarrer</a></nav></footer>
 <noscript>Active JavaScript pour afficher les mesures ou ouvre la page Mesures JSON.</noscript>
 </main><script>
 const el=id=>document.getElementById(id), fmt=n=>Number.isFinite(n)?n.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1}):'—';
@@ -104,23 +118,78 @@ function renderRadio(radio,live){
  const panel=el('radioPanel');
  if(radio)panel.hidden=false;
  if(panel.hidden)return;
- const labels={initialisation:'Démarrage du Bluetooth…',en_ecoute:'En écoute',connecte:'Appareil connecté',erreur:'Bluetooth indisponible'};
+ const labels={arrete:'Bluetooth à l’arrêt',initialisation:'Démarrage du Bluetooth…',en_ecoute:'En écoute',connecte:'Appareil connecté',erreur:'Bluetooth indisponible',
+  suspendu:'Bluetooth suspendu après un redémarrage'};
  el('radioStatus').textContent=live?(labels[radio?.etat]??'État inconnu'):'Connexion interrompue';
  el('radioTemperature').textContent=Number.isFinite(radio?.temperature_C)?fmt(radio.temperature_C)+' °C':'—';
  el('radioHumidity').textContent=Number.isFinite(radio?.humidite_pct)?fmt(radio.humidite_pct)+' %':'—';
  el('radioBattery').textContent=radio?.pile_brute??'—';
  el('radioAge').textContent=Number.isFinite(radio?.age_ms)?'Il y a '+Math.floor(radio.age_ms/1000).toLocaleString('fr-FR')+' s':'—';
  el('radioFrames').textContent=radio?.trames_valides??'—';
+ const button=el('radioRetry');
+ button.hidden=!(live&&(radio?.etat==='arrete'||radio?.etat==='suspendu'));
+ button.textContent=radio?.etat==='suspendu'?'Réessayer le Bluetooth':'Démarrer le Bluetooth';
 }
+el('radioRetry').onclick=async()=>{
+ const button=el('radioRetry'),message=el('radioRetryMessage');
+ button.disabled=true;
+ try{
+  const response=await fetch('/reglages/bluetooth/reessayer',{method:'POST',signal:AbortSignal.timeout(6000)});
+  message.textContent=await response.text();
+ }catch{message.textContent='Impossible de joindre la centrale.'}
+ finally{button.disabled=false}
+};
 let probeSettingsLoaded=false;
 let lastProbeReception='';
+let stationRequest=0,stationTimer;
+const stationSelect=el('probeStation');
+const manualStation=':manuel';
+stationSelect.onchange=()=>{el('probeManualField').hidden=stationSelect.value!==manualStation};
+function showStationOptions(ids,selected){
+ const options=[new Option('Automatique si une seule station','')];
+ for(const id of new Set([...ids,selected]))if(id&&id!==manualStation)options.push(new Option(id,id));
+ options.push(new Option('Saisir un identifiant…',manualStation));
+ stationSelect.replaceChildren(...options);
+ stationSelect.value=selected;
+ stationSelect.onchange();
+}
+function requestProbeStations(selected=''){
+ const host=el('probeHost').value.trim(),request=++stationRequest;
+ const status=el('probeStationsStatus');
+ clearTimeout(stationTimer);
+ showStationOptions([],selected);
+ status.textContent=host?'Recherche des stations…':'';
+ if(!host)return;
+ stationTimer=setTimeout(async()=>{
+  const deadline=performance.now()+35000;
+  try{
+   while(request===stationRequest && performance.now()<deadline){
+    const response=await fetch('/api/probe/stations',{method:'POST',headers:{'X-Venti-Probe-Host':host},
+     cache:'no-store',signal:AbortSignal.timeout(6000)});
+    if(request!==stationRequest)return;
+    if(!response.ok)throw Error(await response.text());
+    const list=await response.json();
+    if(request!==stationRequest)return;
+    if(list.etat!=='attente'){
+     showStationOptions(list.stations,stationSelect.value);
+     status.textContent=list.etat==='ok'?'':list.etat==='partiel'?'Liste de stations incomplète.':
+      list.etat==='station_absente'?'Aucune station disponible.':'Impossible de lire la liste des stations.';
+     return;
+    }
+    await new Promise(resolve=>setTimeout(resolve,650));
+   }
+   if(request===stationRequest)status.textContent='La recherche a expiré.';
+  }catch(error){if(request===stationRequest)status.textContent=error.message||'Recherche impossible.'}
+ },400);
+}
+el('probeHost').oninput=()=>{el('probeManualStation').value='';requestProbeStations()};
 function renderProbe(probe,live){
  const panel=el('probePanel');
  if(probe){
   panel.hidden=false;
   if(!probeSettingsLoaded){
    el('probeHost').value=probe.hote;
-   el('probeStation').value=probe.station_configuree;
+   requestProbeStations(probe.station_configuree);
    probeSettingsLoaded=true;
   }
  }
@@ -128,7 +197,7 @@ function renderProbe(probe,live){
  const labels={desactive:'Non configuré',attente:'Connexion à Probe…',wifi:'Wi-Fi indisponible',connexion:'Serveur inaccessible',
                http:'Erreur HTTP '+(probe?.http??''),reponse:'Réponse Probe invalide',taille:'Réponse trop volumineuse',
                memoire:'Mémoire insuffisante',transfert:'Transfert interrompu',station_absente:'Aucune station disponible',
-               stations_multiples:'Plusieurs stations. Renseigne leur identifiant.',mesures_absentes:'Mesures météo indisponibles',
+               stations_multiples:'Plusieurs stations. Choisis une station.',mesures_absentes:'Mesures météo indisponibles',
                ok:probe?.station??'Connecté'};
  el('probeStatus').textContent=live?(labels[probe?.etat]??'État inconnu'):'Connexion interrompue';
  el('probeTemperature').textContent=Number.isFinite(probe?.temperature_C)?fmt(probe.temperature_C)+' °C':'—';
@@ -150,7 +219,8 @@ el('probeForm').onsubmit=async event=>{
  const save=el('probeSave'),message=el('probeMessage');
  save.disabled=true;
  try{
-  const host=el('probeHost').value.trim(),station=el('probeStation').value.trim();
+  const host=el('probeHost').value.trim();
+  const station=(stationSelect.value===manualStation?el('probeManualStation').value:stationSelect.value).trim();
   const r=await fetch('/reglages/probe',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({host,station}),signal:AbortSignal.timeout(6000)});
   message.textContent=await r.text();
@@ -160,15 +230,40 @@ el('probeForm').onsubmit=async event=>{
 };
 const targetInput=el('temperatureTarget');
 let targetEdited=false;
+const indoorPriority=el('indoorPriority');
+indoorPriority.onchange=async()=>{
+ indoorPriority.disabled=true;
+ const message=el('indoorPriorityMessage');
+ try{
+  const response=await fetch('/reglages/priorite-interieure',{method:'POST',
+   headers:{'X-Venti-Indoor-Priority':indoorPriority.value},signal:AbortSignal.timeout(6000)});
+  message.textContent=await response.text();
+ }catch{message.textContent='Impossible de joindre la centrale.'}
+ finally{indoorPriority.disabled=false;refresh()}
+};
 targetInput.oninput=()=>{targetEdited=true};
-function renderRegulation(regulation){
+function renderRegulation(regulation,station,live){
+ const indoorLabels={wireless:'Sonde intérieure sans fil',filaire:'Sonde filaire intérieure',
+  probe:station?'Probe · '+station:'Température intérieure Probe'};
+ const indoor=regulation?.temperature_interieure_moteur_C;
+ const source=indoorLabels[regulation?.source_interieure_moteur];
+ const hasIndoor=source&&Number.isFinite(indoor);
+ el('homeSource').textContent=hasIndoor?source:'Température intérieure';
+ el('home').textContent=hasIndoor?indoor.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:2}):'—';
+ el('homeNote').textContent=live?(hasIndoor?'Utilisée pour le pilotage moteur':'Aucune source disponible'):
+  (hasIndoor?'Dernière valeur reçue · connexion interrompue':'Connexion interrompue');
  if(!regulation)return;
  el('regulationPanel').hidden=false;
  if(!targetEdited)targetInput.value=regulation.consigne_interieure_C??'';
+ if(!indoorPriority.disabled&&Number.isInteger(regulation.priorite_interieure))
+  indoorPriority.value=String(regulation.priorite_interieure);
  const labels={chauffage:'Chauffage · hiver',rafraichissement:'Rafraîchissement · été',equilibre:'Équilibre',
   sans_consigne:'Consigne à renseigner',indisponible:'Historique insuffisant ou indisponible'};
  el('seasonMode').textContent=labels[regulation.mode]??'—';
- const mean=regulation.moyenne_exterieure_72h_C;
+ const usedMean=regulation.moyenne_calcul_mode_C;
+ const hasCalculation=Number.isFinite(usedMean);
+ el('seasonMeanLabel').textContent='Moyenne extérieure sur 72 h'+(hasCalculation?' au dernier calcul':'');
+ const mean=hasCalculation?usedMean:regulation.moyenne_exterieure_72h_C;
  el('seasonMean').textContent=Number.isFinite(mean)?mean.toLocaleString('fr-FR',{maximumFractionDigits:2})+' °C':'—';
 }
 el('targetForm').onsubmit=async event=>{
@@ -187,7 +282,7 @@ el('targetForm').onsubmit=async event=>{
 function render(m,live){
  renderRadio(m.radio,live);
  renderProbe(m.probe,live);
- renderRegulation(m.regulation);
+ renderRegulation(m.regulation,m.probe?.station,live);
  const raw=m.adc_brut_12_bits;
  const conversion=m.analogique;
  rawAndConverted('panel',raw?.thermistance_panneau,conversion?.panneau_C,'°C');
@@ -208,7 +303,9 @@ function render(m,live){
  el('input').textContent=m.etat_gpio25??'—';el('low').textContent=m.sous_tension_detectee==null?'—':m.sous_tension_detectee?'Oui':'Non';
  el('command').textContent=m.etat_moteur??'—';el('duty').textContent=Number.isFinite(m.consigne_pct)?m.consigne_pct+' %':'—';
  const available=typeof m.essai_moteur==='boolean';
- el('slider').disabled=!live||!available||(!active&&(m.essai_moteur||m.ventilateur_tr_min!==0||m.sous_tension_detectee||m.etat_gpio25!==1||!m.repos_moteur_configure));
+ const automatic=m.regulation_moteur===true;
+ el('slider').disabled=!live||!available||(!active&&(m.essai_moteur||m.sous_tension_detectee||m.etat_gpio25!==1||
+  (!automatic&&(m.ventilateur_tr_min!==0||!m.repos_moteur_configure))));
  el('remaining').textContent=m.essai_moteur?(m.reste_essai_s??'—')+' s restantes':active?'En cours…':el('slider').disabled?'Indisponible':'Prêt';
  el('testRpm').textContent=Number.isFinite(m.ventilateur_tr_min)?m.ventilateur_tr_min.toLocaleString('fr-FR')+' tr/min':'— tr/min';
  if(active&&!busy&&m.essai_moteur===false&&performance.now()-began>600)disarm();
@@ -225,7 +322,6 @@ function render(m,live){
  const sensorStatus=status=>status==='scl_bas'?'Horloge I²C bloquée à l’état bas'+(m.i2c.gpio_scl?' · GPIO '+m.i2c.gpio_scl:''):
                            status==='sda_bas'?'Données I²C bloquées à l’état bas'+(m.i2c.gpio_sda?' · GPIO '+m.i2c.gpio_sda:''):
                            status==='nack'?'Aucun acquittement à cette adresse':missing;
- sensor('home',m.interieur,sensorStatus(m.i2c?.['0x44']));
  sensor('air',m.air_entrant,sensorStatus(m.i2c?.['0x45']));
  const panelTemperature=conversion?.panneau_C;
  sensor('roof',{temperature_C:panelTemperature},Number.isFinite(panelTemperature)?'Thermistance du panneau':missing);
@@ -299,7 +395,7 @@ main{max-width:620px}.actions{display:grid;gap:14px}.actions h2{font-size:18px}
 .actions .note{margin:8px 0 14px}button{width:100%}#result{padding:12px 0}
 #result:empty{display:none}summary{cursor:pointer}details button{margin-top:10px}
 #install-progress:not([hidden]){display:flex;align-items:center;gap:12px;margin:0 0 16px}
-#install-bar{flex:1;min-width:0;height:14px;accent-color:#116552}
+#install-bar{flex:1;min-width:40px;height:14px;accent-color:#116552}
 #install-percent{font-variant-numeric:tabular-nums;font-weight:650}#open-home:not([hidden]){margin-bottom:16px}
 #recover{background:#834326}#recover:disabled{background:#e5ebe6;color:#536660}
 </style>
@@ -326,7 +422,7 @@ main{max-width:620px}.actions{display:grid;gap:14px}.actions h2{font-size:18px}
 <p class="warning" id="rollback-note"><strong>Le retour marque la version active comme invalide pour le démarrage.</strong> La carte choisit une application précédente valide en mémoire. Pour revenir à la version actuelle, tu devras peut-être la réinstaller.</p>
 <button id="rollback" type="button" aria-describedby="rollback-note">Revenir à l’application précédente</button></details>
 </div>
-<footer><nav><a href="/partitions">Mémoire</a><a href="https://github.com/sctfic/Venti-connect" rel="noreferrer" target="_blank">Dépôt GitHub</a></nav></footer></main>
+<footer><nav><a href="https://github.com/sctfic/Venti-connect" rel="noreferrer" target="_blank">Dépôt GitHub</a></nav></footer></main>
 <script>
 const el=id=>document.getElementById(id);
 const form=el('firmware-form'), message=el('result'), image=el('image');
@@ -428,6 +524,74 @@ function answer(response){
   throw Error(response.responseText||('Requête refusée (HTTP '+response.status+').'));
 }
 
+async function transferRequest(path,options={}){
+ let response;
+ try{response=await fetch(path,{...options,cache:'no-store',signal:AbortSignal.timeout(8000)})}
+ catch{throw new TransferError('Connexion interrompue pendant la mise à jour.')}
+ if(!response.ok)throw Error((await response.text())||('Requête refusée (HTTP '+response.status+').'));
+ return response.json();
+}
+
+function showFirmwareProgress(state){
+ if(state.erreur)throw Error(state.erreur);
+ if(state.phase==='redemarrage')return;
+ if(state.pret===false)showProgress('Mode maintenance. La centrale termine les lectures en cours…');
+ else if(state.phase==='verification')showProgress('Vérification finale par la centrale…');
+ else if(state.total>0)showProgress('Écriture du firmware…',state.ecrits,state.total);
+ else showProgress('Envoi du firmware à la centrale…');
+}
+
+async function sendFirmware(path,file,replace){
+ const total=file.size??file.byteLength;
+ const type=path==='/update/github'?'github':path==='/boisurel'?'boisurel':'application';
+ const headers={'X-Venti-Image':type,'X-Venti-Length':String(total)};
+ if(replace)headers['X-Venti-Replace']='oui';
+ const route='/api/update/transfer';
+ let state=await transferRequest(route,{method:'POST',headers});
+ const {id,bloc,demarrage}=state;
+ if(!id||!Number.isInteger(bloc)||bloc<=0||!demarrage)throw Error('Transfert indisponible sur la centrale.');
+ showFirmwareProgress(state);
+ const preparationDeadline=performance.now()+30000;
+ while(state.pret===false){
+  if(state.termine||performance.now()>=preparationDeadline)throw Error('La centrale n’a pas préparé le transfert.');
+  await new Promise(resolve=>setTimeout(resolve,300));
+  state=await transferRequest(route);
+  if(state.id!==id||state.demarrage!==demarrage)throw Error('La centrale a interrompu la préparation.');
+  showFirmwareProgress(state);
+ }
+ for(let offset=0;offset<total;){
+  const end=Math.min(offset+bloc,total);
+  try{
+   state=await transferRequest('/api/update/block',{method:'POST',
+    headers:{'Content-Type':'application/octet-stream','X-Venti-Transfer':String(id),'X-Venti-Offset':String(offset)},
+    body:file.slice(offset,end)});
+  }catch(error){
+   if(end!==total||!(error instanceof TransferError))throw error;
+   // The final acknowledgement can be lost when the board restarts.
+   break;
+  }
+  if(state.id!==id)throw Error('La centrale a interrompu le transfert.');
+  showFirmwareProgress(state);
+  offset=end;
+ }
+ const deadline=performance.now()+25000;
+ while(true){
+  if(state.phase==='redemarrage')return demarrage;
+  if(state.termine)throw Error('La centrale n’a pas sélectionné le firmware.');
+  if(performance.now()>=deadline)throw Error('La centrale n’a pas confirmé la fin de l’écriture.');
+  await new Promise(resolve=>setTimeout(resolve,300));
+  try{state=await transferRequest(route)}
+  catch{
+   const boot=await getUpdateStatus();
+   if(boot&&boot.demarrage!==demarrage)return demarrage;
+   continue;
+  }
+  if(state.demarrage!==demarrage)return demarrage;
+  if(state.id!==id)throw Error('La centrale a interrompu le transfert.');
+  showFirmwareProgress(state);
+ }
+}
+
 async function getUpdateStatus(){
  try{
   const response=await fetch('/api/update/status',{cache:'no-store',signal:AbortSignal.timeout(2500)});
@@ -439,48 +603,36 @@ async function getUpdateStatus(){
  return null;
 }
 
-function returnToHomeAfterUpdate(confirmedAt,previousBoot,expectedVersion){
+function returnToHomeAfterUpdate(previousBoot,expectedVersion){
  showProgress('La centrale redémarre. Patiente quelques secondes…');
- const wait=Math.max(4000,10000-(performance.now()-confirmedAt));
- const deadline=performance.now()+wait+45000;
- let waitingForMeasures=false;
+ const deadline=performance.now()+60000;
  async function check(){
   const state=await getUpdateStatus();
   try{
-   if(!state||(!state.redemarrage&&state.demarrage!==previousBoot)){
+   if(state&&!state.redemarrage&&previousBoot&&state.demarrage!==previousBoot){
+    if(!expectedVersion||state.version===expectedVersion){location.replace('/');return}
+    progressArea.hidden=true;
+    message.textContent='La centrale répond, mais la version attendue n’a pas démarré.';
+    homeLink.hidden=false;
+    return;
+   }
+   if(!state&&previousBoot){
     const home=await fetch('/',{cache:'no-store',signal:AbortSignal.timeout(2500)});
     const boot=home.headers.get('X-Venti-Boot');
-    if(home.ok&&(!boot||boot!==previousBoot)){
-     const versionMatches=!expectedVersion||(state?state.version===expectedVersion:
-       (await home.text()).includes(' · v'+expectedVersion+'</p>'));
-     if(!versionMatches){
-      progressArea.hidden=true;
-      message.textContent='La centrale répond, mais la version attendue n’a pas démarré.';
-      homeLink.hidden=false;
-      return;
-     }
-     if(state){
-      waitingForMeasures=true;
-      showProgress('La centrale a redémarré. Connexion aux mesures…');
-      const measures=await fetch('/api/mesures',{cache:'no-store',signal:AbortSignal.timeout(2500)});
-      if(!measures.ok)throw Error('Mesures indisponibles');
-      const sample=await measures.json();
-      if(typeof sample?.mode!=='string'&&typeof sample?.lecture_en_cours!=='boolean')throw Error('Mesures indisponibles');
-     }
+    if(home.ok&&boot!==previousBoot&&(!expectedVersion||(await home.text()).includes(' · v'+expectedVersion+'</p>'))){
      location.replace('/');
      return;
     }
    }
   }catch{/* La carte peut être en cours de redémarrage. */}
-  if(performance.now()<deadline)setTimeout(check,2000);
+  if(performance.now()<deadline)setTimeout(check,1300);
   else{
    progressArea.hidden=true;
-   message.textContent=waitingForMeasures?'La centrale a redémarré, mais les mesures ne répondent pas.':
-     'La centrale n’a pas confirmé son redémarrage. Réessaie d’ouvrir l’accueil.';
+   message.textContent='La centrale n’a pas confirmé son redémarrage. Réessaie d’ouvrir l’accueil.';
    homeLink.hidden=false;
   }
  }
- setTimeout(check,wait);
+ setTimeout(check,2200);
 }
 
 async function verifyReference(file,required){
@@ -497,19 +649,21 @@ async function verifyReference(file,required){
 
 async function install(path,file,prompt,replace=false,expectedVersion=''){
  if(!confirm(prompt)){message.textContent='Opération annulée.';return false}
- const confirmedAt=performance.now();
  showProgress('Préparation de l’installation…');
- let previousBoot=(await getUpdateStatus())?.demarrage;
- try{
-  const response=await postImage(path,file,replace,'Envoi du firmware à la centrale…',
-   file===undefined?'Sélection de l’application…':'Finalisation et vérification de l’image par la centrale…');
-  answer(response);
-  previousBoot=previousBoot??response.getResponseHeader('X-Venti-Boot');
- }catch(error){
-  // The SDK rolls back and restarts before replying on this route.
-  if(path!=='/revenir'||!(error instanceof TransferError))throw error;
+ let previousBoot;
+ if(file!==undefined)previousBoot=await sendFirmware(path,file,replace);
+ else{
+  previousBoot=(await getUpdateStatus())?.demarrage;
+  try{
+   const response=await postImage(path,undefined,replace,'','Sélection de l’application…');
+   answer(response);
+   previousBoot=previousBoot??response.getResponseHeader('X-Venti-Boot');
+  }catch(error){
+   // The SDK rolls back and restarts before replying on this route.
+   if(path!=='/revenir'||!(error instanceof TransferError))throw error;
+  }
  }
- returnToHomeAfterUpdate(confirmedAt,previousBoot,expectedVersion);
+ returnToHomeAfterUpdate(previousBoot,expectedVersion);
  return true;
 }
 
@@ -566,129 +720,220 @@ static const char rebootPage[] = UI_START R"HTML(
 #if CONFIG_IDF_TARGET_ESP32
 static const char historyPage[] = UI_START R"HTML(
 <html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Historique sur 72 h · Venti’Connect</title>)HTML" UI_CSS R"HTML(
+<title>Historique et prévisions · Venti’Connect</title>)HTML" UI_CSS R"HTML(
 <style>
-.plot{margin:14px 0}.plot h2{font-size:18px}.plot canvas{display:block;width:100%;height:174px}.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin:6px 0 0}.legend label{font-weight:500}.legend input{accent-color:currentColor}#reading{margin:10px 0;min-height:44px}.plot .note{margin-top:5px}
+main{max-width:1180px}#legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0}
+#legend label{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;font-weight:600;cursor:pointer}
+#legend input{width:auto;margin:0;accent-color:var(--series)}.swatch{width:12px;height:3px;background:var(--series)}
+#chart{display:block;width:100%;height:clamp(280px,55vh,520px);touch-action:pan-y}
+#axes{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;margin:0 0 6px}
+#values{min-height:44px;margin:10px 0 0;font-size:13px;overflow-wrap:anywhere}
 </style>
-<main><header><a href="/">← Venti’Connect</a><a href="https://probe.lpz.ovh/plotsChart.html?station=VP2_Serramoune&amp;sensorList=irradiance:solar,temperature:inTemp,temperature:outTemp,humidity:inHumidity,humidity:outHumidity" rel="noreferrer" target="_blank">Ouvrir les graphiques Probe ↗</a></header>
-<h1>Historique des 72 dernières heures</h1><p id="status" class="note" role="status">Chargement des relevés…</p>
-<p id="reading" class="note">Survole un graphique pour consulter ses valeurs.</p><div id="plots"></div></main>
-<template id="plot-template"><section class="box plot"><h2></h2><canvas role="img"></canvas><div class="legend"></div><p class="note"></p></section></template>
+<main><header><a href="/">← Venti’Connect</a><a href="https://probe.lpz.ovh/plotsChart.html?station=VP2_Serramoune&amp;sensorList=irradiance:solar,temperature:inTemp,temperature:outTemp,humidity:inHumidity,humidity:outHumidity" rel="noreferrer" target="_blank">Graphique Probe ↗</a></header>
+<h1>Historique et prévisions</h1>
+<p id="status" class="note" role="status">Chargement des relevés…</p>
+<section class="box" aria-label="Courbes de Venti’Connect et de Probe">
+<div id="legend" role="group" aria-label="Courbes à afficher"></div>
+<div id="axes"></div>
+<canvas id="chart" tabindex="0" aria-label="Graphique de −72 h à +24 h. Utilisez les flèches pour consulter les valeurs."></canvas>
+<p id="values" aria-live="polite">Déplace le curseur sur le graphique pour lire les valeurs.</p>
+</section></main>
 <script>
 const el=id=>document.getElementById(id);
-const hour=3600, windowSeconds=72*hour;
-const date=new Intl.DateTimeFormat('fr-FR',{weekday:'short',hour:'2-digit',minute:'2-digit'});
-const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:2});
-const groups=[
- ['Températures','°C',[['Probe extérieur','#136453','probe',1],['Probe intérieur','#0762a0','probe',2],
-  ['Venti intérieur','#6d458b','venti',1],['Air entrant Venti','#a04a1a','venti',2],['Sous les tuiles','#ae1b53','venti',3]]],
- ['Humidités','%',[['Probe extérieur','#136453','probe',3],['Probe intérieur','#0762a0','probe',4],
-  ['Venti intérieur','#6d458b','venti',4],['Air entrant Venti','#a04a1a','venti',5]]],
- ['Irradiance','W/m²',[['Probe solaire','#a6530b','probe',6]]],
- ['Pluie','mm',[['Probe par intervalle','#0762a0','probe',5]]],
- ['Vitesse moteur','tr/min',[['Venti · maximum sur 5 min','#6d458b','venti',6]]]
-];
-let data={probe:[],venti:[]},end=Date.now()/1000,cursor=null;
-const range=()=>[end-windowSeconds,end];
-const axes={left:53,right:10,top:14,bottom:29};
-const plots=groups.map(([title,unit,series])=>{
- const section=el('plot-template').content.firstElementChild.cloneNode(true);
- section.querySelector('h2').textContent=title+' ('+unit+')';
- const canvas=section.querySelector('canvas'), note=section.querySelector('.note');
- canvas.setAttribute('aria-label',title+' sur les 72 dernières heures');
- const choices=series.map(([name,color,source,index])=>{
-  const label=document.createElement('label'), box=document.createElement('input');
-  box.type='checkbox';box.checked=true;label.style.color=color;
-  label.append(box,name);section.querySelector('.legend').append(label);
-  box.onchange=()=>{cursor=null;drawAll()};
-  return {name,color,source,index,box};
- });
- const plot={canvas,note,choices,unit};
- canvas.onpointermove=event=>{
-  const pos=event.clientX-canvas.getBoundingClientRect().left;
-  const fraction=Math.max(0,Math.min(1,(pos-axes.left)/(canvas.clientWidth-axes.left-axes.right)));
-  cursor=range()[0]+fraction*windowSeconds;
-  const values=choices.filter(choice=>choice.box.checked).map(choice=>{
-   const points=visible(choice);
-   const nearest=points.reduce((best,row)=>Math.abs(row[0]-cursor)<Math.abs((best?.[0]??Infinity)-cursor)?row:best,null);
-   const maxDistance=choice.source==='probe'?hour:Math.max(300,8*windowSeconds/canvas.clientWidth);
-   return nearest&&Math.abs(nearest[0]-cursor)<=maxDistance?
-    choice.name+' '+number.format(nearest[choice.index])+' '+unit+' ('+new Date(nearest[0]*1000).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})+')':null;
-  }).filter(Boolean);
-  el('reading').textContent=date.format(cursor*1000)+' · '+(values.join(' · ')||'Aucune mesure à cette heure');
-  drawAll();
- };
- canvas.onpointerleave=()=>{cursor=null;drawAll()};
- el('plots').append(section);
- return plot;
+const chart=el('chart'),ctx=chart.getContext('2d'),legend=el('legend'),axes=el('axes'),values=el('values');
+const hour=3600, sources={venti:[],probe:[]};
+const units={'°C':'#a63827','W/m²':'#a15808','tr/min':'#17685e','%':'#205b97','mm':'#63468f'};
+const choices=[
+ ['Vitesse moteur','tr/min','#17685e','venti',6,true],
+ ['Irradiance','W/m²','#a15808','probe',6,true],
+ ['Température collecteur thermique','°C','#a63827','venti',3,true],
+ ['Intérieur','°C','#194e94','venti',1,true],
+ ['Consigne','°C','#6c429b','venti',7,true],
+ ['Sonde de flux moteur','°C','#a83d72','venti',2],
+ ['Extérieur Probe','°C','#16829a','probe',1],
+ ['Intérieur Probe','°C','#58483f','probe',2],
+ ['Humidité intérieure','%','#295fbc','venti',4],
+ ['Humidité flux moteur','%','#467947','venti',5],
+ ['Humidité extérieure Probe','%','#906519','probe',3],
+ ['Humidité intérieure Probe','%','#785684','probe',4],
+ ['Pluie Probe','mm','#486aa2','probe',5]
+].map(([label,unit,color,source,index,selected])=>{
+ const row=document.createElement('label'),check=document.createElement('input'),swatch=document.createElement('span');
+ check.type='checkbox';check.checked=Boolean(selected);check.onchange=draw;
+ swatch.className='swatch';swatch.setAttribute('aria-hidden','true');row.style.setProperty('--series',color);
+ row.append(check,swatch,label);legend.append(row);
+ return {label,unit,color,source,index,check};
 });
-function visible(choice){
- const [from,to]=range();
- return data[choice.source].filter(row=>row[0]>=from&&row[0]<=to&&Number.isFinite(row[choice.index]));
+const date=new Intl.DateTimeFormat('fr-FR',{weekday:'short',hour:'2-digit',minute:'2-digit'});
+const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
+let now=Date.now()/1000,from=now-72*hour,to=now+24*hour,probeAnchor=now,currentTarget=null,targetChanges=[],cursor=null,plot=null;
+let frame=0;
+const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+function scheduleDraw(){
+ if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw()});
 }
-function draw(plot){
- const {canvas,note,choices}=plot, width=canvas.clientWidth, height=canvas.clientHeight, ratio=devicePixelRatio||1;
- if(!width)return;
- if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){
-  canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
- }
- const ctx=canvas.getContext('2d');ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,width,height);
- const lines=choices.filter(choice=>choice.box.checked).map(choice=>({choice,points:visible(choice)}));
- const values=lines.flatMap(({choice,points})=>points.map(row=>row[choice.index]));
- note.textContent=values.length?'':choices.some(choice=>choice.box.checked)?'Aucun relevé disponible sur cette période.':'Sélectionne une série.';
- if(!values.length)return;
- const bottom=height-axes.bottom,right=width-axes.right;
- const from=range()[0];
- const x=stamp=>axes.left+(stamp-from)/windowSeconds*(right-axes.left);
- const lowest=Math.min(...values),highest=Math.max(...values);
- const span=Math.max(1,highest-lowest), min=lowest-span*.08,max=highest+span*.08;
- const y=value=>bottom-(value-min)/(max-min)*(bottom-axes.top);
- ctx.font='11px system-ui';ctx.fillStyle='#516562';ctx.strokeStyle='#dbe4dd';ctx.lineWidth=1;
- for(let i=0;i<4;i++){
-  const value=min+(max-min)*i/3, py=y(value);
-  ctx.beginPath();ctx.moveTo(axes.left,py);ctx.lineTo(right,py);ctx.stroke();
-  ctx.fillText(number.format(value),2,py+4);
- }
- for(let i=0;i<4;i++){
-  const stamp=from+i*24*hour, label=date.format(stamp*1000);
-  ctx.fillText(label,Math.max(axes.left,Math.min(x(stamp),right-ctx.measureText(label).width)),height-6);
- }
- for(const {choice,points} of lines){
-  ctx.strokeStyle=ctx.fillStyle=choice.color;ctx.lineWidth=2;ctx.beginPath();
-  let prev=0;
-  for(const row of points){
-   const px=x(row[0]),py=y(row[choice.index]);
-   if(prev&&row[0]-prev<=(choice.source==='probe'?5400:450))ctx.lineTo(px,py);else ctx.moveTo(px,py);
-   prev=row[0];
+
+function lineData(choice){
+ if(choice.source==='venti'&&choice.index===7){
+  const points=targetChanges.filter(([stamp,value])=>stamp>=from&&stamp<=now&&Number.isFinite(value))
+   .map(([stamp,value])=>{const row=[stamp];row[7]=value;return row});
+  if(Number.isFinite(currentTarget))for(const stamp of [now,to]){
+   const row=[stamp];row[7]=currentTarget;points.push(row);
   }
-  ctx.stroke();
-  if(points.length<=140)for(const row of points){ctx.beginPath();ctx.arc(x(row[0]),y(row[choice.index]),2,0,Math.PI*2);ctx.fill()}
+  return {...choice,points,forecast:now};
  }
- if(cursor!==null){ctx.strokeStyle='#718780';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x(cursor),axes.top);ctx.lineTo(x(cursor),bottom);ctx.stroke()}
+ const points=sources[choice.source].filter(row=>row[0]>=from&&row[0]<=to&&Number.isFinite(row[choice.index]));
+ return {...choice,points,forecast:choice.source==='probe'?probeAnchor:Infinity};
 }
-function drawAll(){plots.forEach(draw)}
+
+function unitRange(unit,lines){
+ const values=lines.filter(line=>line.unit===unit).flatMap(line=>line.points.map(row=>row[line.index]));
+ let low=unit==='°C'&&values.length?Math.min(...values):0;
+ let high=unit==='%'?100:values.length?Math.max(...values):1;
+ const span=Math.max(high-low,1);
+ const factor=10**Math.floor(Math.log10(span/4));
+ const step=[1,2,2.5,5,10].map(n=>n*factor).find(n=>n>=span/4);
+ low=Math.floor(low/step)*step;high=Math.max(low+step,Math.ceil(high/step)*step);
+ return {low,high,step};
+}
+
+function draw(){
+ const bounds=chart.getBoundingClientRect(),width=bounds.width,height=bounds.height;
+ if(width<100||height<100)return;
+ const dpr=window.devicePixelRatio||1;
+ chart.width=Math.round(width*dpr);chart.height=Math.round(height*dpr);
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ const selected=choices.filter(choice=>choice.check.checked),lines=selected.map(lineData);
+ const activeUnits=Object.keys(units).filter(unit=>selected.some(choice=>choice.unit===unit));
+ const count=activeUnits.length;
+ axes.replaceChildren(...activeUnits.map((unit,i)=>{
+  const label=document.createElement('span');label.style.color=units[unit];
+  label.textContent=unit+(i%2?' à droite':' à gauche');return label;
+ }));
+ const spacing=width<450?35:49;
+ const left=Math.ceil(count/2)*spacing+6,right=width-Math.floor(count/2)*spacing-8,top=21,bottom=height-27;
+ const x=stamp=>left+(stamp-from)/(to-from)*(right-left);
+ plot={left,right,lines};
+ ctx.font='11px system-ui';ctx.textBaseline='middle';
+ ctx.fillStyle='#edf5f9';ctx.fillRect(x(now),top,right-x(now),bottom-top);
+ ctx.strokeStyle='#7f9797';ctx.setLineDash([4,4]);ctx.beginPath();
+ ctx.moveTo(x(now),top);ctx.lineTo(x(now),bottom);ctx.stroke();ctx.setLineDash([]);
+ ctx.fillStyle='#435e66';ctx.fillText('Prévisions',Math.min(x(now)+4,right-54),11);
+ for(let i=0;i<5;i++){
+  const y=top+(bottom-top)*i/4;
+  ctx.strokeStyle='#dce6e6';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
+ }
+ const ranges=Object.fromEntries(activeUnits.map(unit=>[unit,unitRange(unit,lines)]));
+ const y=(unit,value)=>{
+  const {low,high}=ranges[unit];return bottom-(value-low)/(high-low)*(bottom-top);
+ };
+ activeUnits.forEach((unit,i)=>{
+  const onRight=i%2===1,axis=onRight?right+Math.floor(i/2)*spacing:left-Math.floor(i/2)*spacing;
+  const {low,high,step}=ranges[unit];
+  ctx.fillStyle=units[unit];ctx.textAlign=onRight?'left':'right';
+  for(let value=low;value<=high+step/100;value+=step)
+   ctx.fillText(number.format(value),axis+(onRight?4:-4),y(unit,value));
+ });
+ ctx.textAlign='left';ctx.fillStyle='#435e66';
+ const ticks=width<480?[from,now,to]:[from,from+24*hour,from+48*hour,now,to];
+ for(const stamp of ticks){
+  const label=stamp===now?'Maintenant':width<480?(stamp===from?'−72 h':'+24 h'):date.format(stamp*1000);
+  ctx.fillText(label,clamp(x(stamp)-ctx.measureText(label).width/2,0,width-ctx.measureText(label).width),height-9);
+ }
+ for(const line of lines){
+  const {color,unit,index,points,source,forecast}=line;
+  const linked=(a,b)=>a&&b&&(index===7||b[0]-a[0]<=
+   (source==='probe'||a[0]<now-24*hour?5400:a[0]<now-hour?450:90));
+  ctx.strokeStyle=ctx.fillStyle=color;ctx.lineWidth=1.8;
+  for(const future of [false,true]){
+   ctx.beginPath();ctx.setLineDash(future?[5,4]:[]);
+   let previous=null;
+   for(const row of points){
+    const stamp=row[0];
+    if(linked(previous,row)&&(stamp>forecast?future:!future)){
+     ctx.moveTo(x(previous[0]),y(unit,previous[index]));
+     if(source==='venti'&&index===7)ctx.lineTo(x(stamp),y(unit,previous[index]));
+     ctx.lineTo(x(stamp),y(unit,row[index]));
+    }
+    previous=row;
+   }
+   ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  for(let i=0;i<points.length;i++){
+   const row=points[i];
+   if(points.length<=140||(!linked(points[i-1],row)&&!linked(row,points[i+1]))){
+    ctx.beginPath();ctx.arc(x(row[0]),y(unit,row[index]),2,0,Math.PI*2);ctx.fill();
+   }
+  }
+ }
+ if(cursor!==null){
+  ctx.strokeStyle='#53656a';ctx.lineWidth=1;ctx.beginPath();
+  ctx.moveTo(x(cursor),top);ctx.lineTo(x(cursor),bottom);ctx.stroke();
+ }
+ if(!lines.some(line=>line.points.length)){
+  ctx.fillStyle='#435e66';ctx.textAlign='center';ctx.fillText('Aucun relevé pour les courbes sélectionnées',width/2,height/2);
+ }
+ if(cursor===null)return;
+ const readings=[];
+ for(const line of lines){
+  const {source,index,points}=line;
+  let value;
+  if(source==='venti'&&index===7){
+   for(const row of points){if(row[0]>cursor)break;value=row[index]}
+  }
+  else{
+   let nearest=null,distance=source==='probe'?2700:cursor<now-24*hour?1800:cursor<now-hour?150:60;
+   for(const row of points){
+    if(source==='venti'&&row[0]<now&&cursor>now)continue;
+    const candidate=Math.abs(row[0]-cursor);
+    if(candidate<=distance){nearest=row;distance=candidate}
+   }
+   if(nearest)value=nearest[index];
+  }
+  if(Number.isFinite(value))readings.push(line.label+' '+number.format(value)+' '+line.unit);
+ }
+ values.textContent=date.format(cursor*1000)+' · '+(readings.join(' / ')||'Aucune mesure');
+}
+chart.addEventListener('pointermove',event=>{
+ if(!plot)return;
+ const offset=event.clientX-chart.getBoundingClientRect().left;
+ cursor=from+(to-from)*clamp((offset-plot.left)/(plot.right-plot.left),0,1);scheduleDraw();
+});
+chart.addEventListener('pointerleave',()=>{
+ cursor=null;values.textContent='Déplace le curseur sur le graphique pour lire les valeurs.';scheduleDraw();
+});
+chart.addEventListener('keydown',event=>{
+ if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
+ event.preventDefault();
+ cursor=clamp((cursor??now)+(event.key==='ArrowRight'?hour:-hour),from,to);draw();
+});
 async function load(url){
  const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(8000)});
  if(!response.ok)throw Error('HTTP '+response.status);
  const result=await response.json();
  if(!Array.isArray(result.points))throw Error('Série indisponible');
- return result;
+ result.points.sort((a,b)=>a[0]-b[0]);return result;
 }
 async function refresh(){
  const [probe,venti]=await Promise.allSettled([load('/api/historique/probe'),load('/api/historique/venti')]);
- if(probe.status==='fulfilled')data.probe=probe.value.points;
- if(venti.status==='fulfilled')data.venti=venti.value.points;
- end=(venti.status==='fulfilled'&&venti.value.fin)||Date.now()/1000;
- const source=[['Probe',probe],['Venti’Connect',venti]].map(([label,result])=>{
-  if(result.status==='rejected')return label+' indisponible';
-  const count=result.value.points.length;
-  return label+' · '+(count?count+' relevés':'aucun relevé');
- });
- el('status').textContent=source.join(' / ');
- drawAll();
+ now=(venti.value?.fin)||Date.now()/1000;
+ from=now-72*hour;to=now+24*hour;
+ if(probe.status==='fulfilled'){sources.probe=probe.value.points;probeAnchor=probe.value.fin||now}
+ if(venti.status==='fulfilled'){
+  sources.venti=venti.value.points;
+  currentTarget=venti.value.consigne??null;
+  targetChanges=(venti.value.consignes??[]).sort((a,b)=>a[0]-b[0]);
+ }
+ if(cursor!==null)cursor=clamp(cursor,from,to);
+ el('status').textContent='72 h précédentes · 24 h suivantes'+
+  (probe.status==='rejected'?' · Connexion Probe interrompue':sources.probe.length?'':' · Aucun relevé Probe')+
+  (venti.status==='rejected'?' · Connexion à la centrale interrompue':sources.venti.length?'':' · Aucun relevé de la centrale');
+ draw();
+ setTimeout(refresh,60000);
 }
-new ResizeObserver(drawAll).observe(el('plots'));
-refresh();setInterval(refresh,60000);
+new ResizeObserver(draw).observe(chart);
+refresh();
 </script></html>)HTML";
 #endif
 #undef UI_START

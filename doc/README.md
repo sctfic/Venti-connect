@@ -44,7 +44,7 @@ Le constructeur initialise aussi une console série à 115 200 bauds, 8N1. Aucun
 
 ## Mémoire observée sur la centrale
 
-La page `/partitions` a permis de relever directement cette table. Les adresses sont des offsets dans les 8 Mio de flash. Les rôles actif et destination alternent lors des mises à jour.
+Ce relevé a été obtenu sur la centrale. Les adresses sont des offsets dans les 8 Mio de flash. Lors du relevé fourni, `app0` était l’application active et `app1` la destination OTA. Ces rôles alternent lors des mises à jour.
 
 | Étiquette | Type et sous-type | Début | Taille en octets | Usage |
 |---|---|---|---:|---|
@@ -53,6 +53,8 @@ La page `/partitions` a permis de relever directement cette table. Les adresses 
 | `app0` | `00:10` | `0x010000` | 2 097 152 | Première application OTA |
 | `app1` | `00:11` | `0x210000` | 2 097 152 | Seconde application OTA |
 | `spiffs` | `01:82` | `0x410000` | 4 128 768 | Données LittleFS du constructeur |
+
+Le relevé indiquait également `reference=absente`, `essai=non`, `retour_sdk=oui`, `taille_reference=1608832`, `retour_arme=non`, `mode_retour=aucun` et `validation=automatique`. La route de consultation `/partitions` a été retirée dans la 0.4.29.
 
 Les deux emplacements d’application partagent les paramètres et les fichiers. Une mise à jour applicative utilise la table existante. Un transfert supplémentaire peut écraser la dernière copie de l’application précédente. Le retour après absence de confirmation a fonctionné sur cet exemplaire avec la 0.3.0. La copie laissée par l’installation ne correspondait pas à l’empreinte de l’archive de référence. Le retour fourni par le chargeur et l’identification exacte d’un fichier sont deux contrôles distincts. Voir les [états de démarrage OTA](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32/api-reference/system/ota.html#app-rollback).
 

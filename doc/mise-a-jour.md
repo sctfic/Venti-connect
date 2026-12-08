@@ -33,6 +33,12 @@ Le paquet `.vcu` est destiné au bouton GitHub. Il ne se charge jamais directeme
 
 Depuis la 0.4.16, le navigateur mesure les octets téléchargés et envoyés. La centrale écrit les blocs pendant leur réception, puis valide l’image avant de sélectionner la nouvelle application. La barre représente le transfert et passe à un état d’attente pendant la finalisation et le redémarrage. `GET /api/update/status` donne l’identifiant du démarrage, la version active et l’état de redémarrage. Le navigateur vérifie également que l’API de mesures de VentiDiagnostic répond avant d’ouvrir l’accueil. Avec Boisurel ou une version plus ancienne, il vérifie la page d’accueil.
 
+## Lire le diagnostic Bluetooth après un redémarrage
+
+Depuis la 0.4.30, le Bluetooth reste à l’arrêt à chaque démarrage. Il se lance sur demande depuis l’accueil, lorsque le moteur et la mise à jour sont au repos.
+
+Sur l’ESP32 natif, `/api/debug/bluetooth` affiche les repères Bluetooth du démarrage précédent, avec l’identifiant du démarrage, la cause de la réinitialisation et le temps écoulé à chaque étape. Un repère `avant` sans repère `apres` ni `echec` indique que le firmware a atteint l’étape sans en enregistrer la fin. Le résultat des annonces Bluetooth peut arriver séparément. Après une coupure d’alimentation, l’API indique que la trace précédente est indisponible.
+
 ## Préparer la distribution
 
 Le script `VentiDiagnostic/Distribuer.py` utilise Python et le module `cryptography`. Depuis la racine du projet, après compilation locale de la 0.4.1, exécuter la commande suivante.
