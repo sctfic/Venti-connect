@@ -1137,19 +1137,38 @@ static RegulationStatus regulationStatus() {
     return {target, latest, count, days, decision, mode};
 }
 
+static constexpr unsigned motorRpmPerDegree = fanRatedRpm * 5U / 100U;
+
+static constexpr int motorDelta(SeasonalMode mode, int reference, int panel) {
+    return mode == SeasonalMode::Heating ? panel - reference : reference - panel;
+}
+
+static constexpr bool insideAllowsMotor(SeasonalMode mode, int target, int inside) {
+    return mode == SeasonalMode::Heating ? inside < target + 200
+         : mode == SeasonalMode::Cooling && inside > target - 200;
+}
+
 static constexpr unsigned thermalDemand(SeasonalMode mode, int target, int inside, int panel) {
-    return target == noHistoryValue || inside == noHistoryValue || panel == noHistoryValue ? 0
-         : mode == SeasonalMode::Heating && inside < target + 200 && panel > inside ? unsigned(panel - inside)
-         : mode == SeasonalMode::Cooling && inside > target - 200 && inside > panel ? unsigned(inside - panel)
-         : 0;
+    return target != noHistoryValue && inside != noHistoryValue && panel != noHistoryValue &&
+           insideAllowsMotor(mode, target, inside) && motorDelta(mode, inside, panel) > 0 &&
+           motorDelta(mode, target, panel) > 0 ? unsigned(motorDelta(mode, target, panel)) : 0;
 }
-static constexpr unsigned limitedMotorPercent(unsigned delta) {
-    return delta ? min(maxTestPercent, max(minTestPercent, (delta + 5U) / 10U)) : 0;
+static constexpr unsigned idealMotorRpm(unsigned delta) {
+    return (delta * motorRpmPerDegree + 50U) / 100U;
 }
-static_assert(thermalDemand(SeasonalMode::Heating, 2100, 2299, 2500) == 201 &&
+static constexpr unsigned limitedMotorRpm(unsigned delta) {
+    return !delta ? 0 : idealMotorRpm(delta) < minRunningRpm ? minRunningRpm
+                      : idealMotorRpm(delta) > fanRatedRpm ? fanRatedRpm : idealMotorRpm(delta);
+}
+static_assert(limitedMotorRpm(0) == 0 && limitedMotorRpm(1) == 100 && limitedMotorRpm(100) == 250 &&
+              limitedMotorRpm(2000) == 5000 && limitedMotorRpm(3500) == 5000, "Thermal RPM limits");
+static_assert(thermalDemand(SeasonalMode::Heating, 2100, 2299, 2500) == 400 &&
               thermalDemand(SeasonalMode::Heating, 2100, 2300, 2500) == 0 &&
-              thermalDemand(SeasonalMode::Cooling, 2100, 1901, 1500) == 401 &&
-              thermalDemand(SeasonalMode::Cooling, 2100, 1900, 1500) == 0, "Seasonal limits");
+              thermalDemand(SeasonalMode::Heating, 2100, 2200, 2150) == 0 &&
+              thermalDemand(SeasonalMode::Heating, 2100, 1800, 2000) == 0 &&
+              thermalDemand(SeasonalMode::Cooling, 2100, 1901, 1500) == 600 &&
+              thermalDemand(SeasonalMode::Cooling, 2100, 1900, 1500) == 0 &&
+              thermalDemand(SeasonalMode::Cooling, 2100, 2300, 2100) == 0, "Seasonal limits");
 
 struct SelectedIndoorTemperature {
     const char *source;
@@ -1177,14 +1196,14 @@ static SelectedIndoorTemperature selectMotorIndoor(const LocalIndoorSensors &loc
     return {"aucune", noHistoryValue, noHistoryValue};
 }
 
-static unsigned automaticPercent() {
+static unsigned automaticRpm() {
     const auto status = regulationStatus();
     if (status.mode != SeasonalMode::Heating && status.mode != SeasonalMode::Cooling) return 0;
     LocalIndoorSensors sensors;
     const auto climate = readLocalClimate(&sensors);
     const auto indoor = selectMotorIndoor(sensors, motorIndoorPriority.load());
     const unsigned delta = thermalDemand(status.mode, status.target, indoor.value, climate.panel);
-    return limitedMotorPercent(delta);
+    return limitedMotorRpm(delta);
 }
 
 static void formatRegulation(char *buffer, size_t capacity) {
@@ -1201,16 +1220,18 @@ static void formatRegulation(char *buffer, size_t capacity) {
     const int16_t threshold = activeMode && status.target != noHistoryValue
                               ? status.target + (heating ? 200 : -200) : noHistoryValue;
     const int16_t signedDelta = activeMode && indoor.value != noHistoryValue && climate.panel != noHistoryValue
-                                ? (heating ? climate.panel - indoor.value : indoor.value - climate.panel) : noHistoryValue;
+                                ? motorDelta(mode, indoor.value, climate.panel) : noHistoryValue;
+    const int16_t targetDelta = activeMode && status.target != noHistoryValue && climate.panel != noHistoryValue
+                                ? motorDelta(mode, status.target, climate.panel) : noHistoryValue;
     const unsigned demand = thermalDemand(mode, status.target, indoor.value, climate.panel);
     const char *condition = !activeMode ? "mode" : signedDelta == noHistoryValue ? "mesure" :
-                            (heating ? indoor.value >= threshold : indoor.value <= threshold) ? "seuil" :
-                            signedDelta <= 0 ? "delta" : "demande";
-    char collector[12], limit[12], delta[12], rawPercent[12];
+                            !insideAllowsMotor(mode, status.target, indoor.value) ? "seuil" :
+                            signedDelta <= 0 ? "delta" : targetDelta <= 0 ? "consigne" : "demande";
+    char collector[12], limit[12], delta[12], deltaTarget[12];
     formatHistoryValue(collector, sizeof(collector), climate.panel);
     formatHistoryValue(limit, sizeof(limit), threshold);
     formatHistoryValue(delta, sizeof(delta), signedDelta);
-    formatHistoryValue(rawPercent, sizeof(rawPercent), demand, 10);
+    formatHistoryValue(deltaTarget, sizeof(deltaTarget), targetDelta);
     portENTER_CRITICAL(&motorLogLock);
     const auto motor = automaticMotorDiagnostic;
     portEXIT_CRITICAL(&motorLogLock);
@@ -1227,14 +1248,14 @@ static void formatRegulation(char *buffer, size_t capacity) {
              "\"calcul_mode_utc\":%s,\"consigne_calcul_mode_C\":%s,\"moyenne_calcul_mode_C\":%s,"
              "\"priorite_interieure\":%u,\"source_interieure_moteur\":\"%s\",\"temperature_interieure_moteur_C\":%s,"
              "\"humidite_interieure_moteur_pct\":%s,"
-             "\"calcul_moteur\":{\"collecteur_C\":%s,\"seuil_interieur_C\":%s,\"delta_C\":%s,"
-             "\"condition\":\"%s\",\"demande_brute_pct\":%s,\"demande_limitee_pct\":%u,"
-             "\"plancher_pct\":%u,\"plafond_pct\":%u,\"pwm_applique_pct\":%u,"
+             "\"calcul_moteur\":{\"collecteur_C\":%s,\"seuil_interieur_C\":%s,\"delta_C\":%s,\"delta_consigne_C\":%s,"
+             "\"condition\":\"%s\",\"demande_brute_tr_min\":%u,\"demande_limitee_tr_min\":%u,"
+             "\"plancher_tr_min\":%u,\"plafond_tr_min\":%u,\"pente_tr_min_par_C\":%u,\"pwm_applique_pct\":%u,"
              "\"blocage\":\"%s\",\"dernier_defaut_automatique\":\"%s\"}}",
              setpoint, mean, modeName(status.mode), status.count, status.days, evaluated, usedTarget, usedMean,
              unsigned(order), indoor.source, indoorValue, indoorHumidity,
-             collector, limit, delta, condition, rawPercent, limitedMotorPercent(demand),
-             minTestPercent, maxTestPercent, (motor.appliedDuty * 100U + 1023U) / 2047U,
+             collector, limit, delta, deltaTarget, condition, idealMotorRpm(demand), limitedMotorRpm(demand),
+             minRunningRpm, fanRatedRpm, motorRpmPerDegree, (motor.appliedDuty * 100U + maxMotorDuty / 2) / maxMotorDuty,
              motor.blocker ? motor.blocker : "", motor.lastFault ? motor.lastFault : "");
 }
 

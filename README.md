@@ -9,6 +9,16 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.5.01
+
+Passage de la version du firmware à 0.5.01.
+
+## Version 0.4.41
+
+La commande automatique progresse de 5 points de PWM par degré entre le collecteur et la consigne intérieure. En chauffage, le collecteur doit être au-dessus de la consigne et plus chaud que l’intérieur. En rafraîchissement, il doit être sous la consigne et plus frais que l’intérieur. Les seuils intérieurs de ±2 °C continuent de s’appliquer.
+
+L’accueil affiche le mode actif et permet de mettre la ventilation en pause, de revenir en automatique ou de forcer une vitesse de 0 à 100 % du nominal. Le forçage dure jusqu’à la fin du cycle automatique en cours ou, en l’absence de demande, jusqu’à la fin du prochain cycle. Le bouton Stop arrête le moteur et le laisse en pause. La pause est conservée au redémarrage. Un forçage en cours est annulé au redémarrage. Le graphique à côté de la consigne montre la vitesse cible entre 5 et 50 °C au collecteur, pour la température intérieure sélectionnée et le mode saisonnier actif. Il se recalcule pendant la saisie. Les données détaillées des capteurs et de l’alimentation sont disponibles via les liens JSON.
+
 ## Version 0.4.40
 
 L’accueil explique le calcul de pilotage et affiche la demande thermique à 10 % par degré, la cible automatique dans la plage PWM, le PWM appliqué, le régime mesuré et le motif de blocage. Le dernier défaut automatique reste visible après l’utilisation du mode manuel, jusqu’au redémarrage.
@@ -125,7 +135,7 @@ La page `/historique` aligne sur 72 h les séries météo de Probe et celles de 
 
 La consigne intérieure se règle dans « Mode saisonnier » et reste enregistrée après redémarrage. La moyenne extérieure de Probe sur 72 h donne le mode rafraîchissement si elle est supérieure à la consigne, chauffage si elle est inférieure et équilibre si elles sont égales au centième de degré. Le calcul du mode requiert au moins une mesure extérieure dans chacune des trois tranches de 24 h. Le moteur reste piloté par l’essai manuel dans cette version.
 
-`/api/mesures` contient uniquement la température et l’humidité intérieures et extérieures, la température de la thermistance sous les tuiles, le régime moteur instantané et le mode calculé. La sonde radio intérieure récente a priorité sur la sonde filaire, et les mesures extérieures viennent de la sonde d’air entrant côté moteur. Un relevé indisponible vaut `null`. L’ancien JSON complet, enrichi de l’objet `regulation`, est disponible sur `/api/mesures/details`.
+`/api/mesures` contient la température et l’humidité intérieures et extérieures, la température de la thermistance sous les tuiles, le régime moteur instantané, le mode calculé et la tension d’alimentation en volts (`alimentation_V`). `interieur.source` suit la priorité des sondes réglée pour le pilotage moteur. Ce champ vaut `wireless` pour la sonde sans fil, `filaire` pour la sonde filaire, `probe` pour Probe ou `aucune` si aucune température intérieure n’est disponible. La température et l’humidité intérieures viennent de cette même source. Les mesures extérieures viennent de la sonde d’air entrant côté moteur. Un relevé indisponible vaut `null`. `/api/mesures/details` contient aussi les valeurs brutes et l’objet `regulation`.
 
 ## Version 0.4.18
 

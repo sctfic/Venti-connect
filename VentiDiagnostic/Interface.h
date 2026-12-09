@@ -27,15 +27,20 @@ static const char homePage[] = UI_START R"HTML(
 .roof{background:#f6d1af}.inlet{background:#a1dfd0}.inside{background:#cae4fb}
 #blades{transform-origin:306px 131px}.spin{animation:turn var(--fan-turn,2s) linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}}@media(max-width:730px){.cards,.hero{grid-template-columns:1fr}.motor{padding-bottom:0}.house{max-width:430px;margin:auto}.cards .box{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:8px}.num{grid-area:1/2/3/3;margin:0}.cards h2{font-size:16px}.line{margin-bottom:14px;gap:0}nav{gap:12px}}
-.test,.details{margin-top:15px}.test h2,.details h2{font-size:19px}.test input{accent-color:#146552;padding:0;margin:14px 0 8px;cursor:pointer}.test output{color:#116552;font-size:22px;font-weight:650}
-.buttons{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}.buttons button{font-size:15px}.buttons #stop{background:#a0392a}.buttons #stop:disabled{background:#eee;color:#737373}.buttons p{font-size:14px}
+.details{margin-top:15px}.details h2{font-size:19px}
+#motorModeToggle{margin-top:4px;background:#d8f1e7;color:#113d41}#motorModeToggle:disabled{opacity:.55}
+#forceSpeed{appearance:auto;accent-color:#116552;padding:0;border:0;margin:6px 0 0;background:transparent;min-height:44px}
+.buttons{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}.buttons button{font-size:15px}.buttons #forceStop{background:#a0392a}.buttons #forceStop:disabled{background:#eee;color:#737373}.buttons p{font-size:14px}
+.target-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.8fr);gap:20px;align-items:start;margin-top:16px}
+.simulation{margin:0;min-width:0}.simulation figcaption{font-weight:600}.simulation canvas:not([hidden]){display:block;width:100%;height:220px}
+@media(max-width:640px){.target-layout{grid-template-columns:1fr}}
 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18px;margin-bottom:0}dt{font-size:14px;color:#516562}dd{margin:3px 0;font-size:20px;font-weight:600}dd small{display:block;font-weight:400}
 </style>
 <main><header><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#116552"/><path d="M7 17h16a4 4 0 10-4-4M11 22h12a4 4 0 11-4 4M9 12h4" fill="none" stroke="#e4f8ce" stroke-width="2.2" stroke-linecap="round"/></svg>Venti’Connect</div>
-<nav><a href="/update">Mise à jour et récupération</a></nav></header>
+<nav><a href="/update">Mise à jour et récupération</a><a href="/reboot">Redémarrer</a></nav></header>
 
 <div class="line"><h1>Ventilation de la maison</h1><div id="fresh" role="status">Lecture des mesures…</div></div>
-<section class="hero"><div class="motor"><p class="caps">Moteur de ventilation</p><h2 id="motion">En attente</h2><p id="rpm">— tr/min</p></div>
+<section class="hero"><div class="motor"><p class="caps" id="activeMotorMode">Mode en attente</p><h2 id="motion">En attente</h2><p id="rpm">— tr/min</p><p class="note">Alimentation · <span id="supplyVoltage">—</span></p><button id="motorModeToggle" type="button" disabled hidden>Pause</button></div>
 <svg class="house" viewBox="0 0 500 260" role="img" aria-label="Coupe de la maison. 1 sous les tuiles, 2 au moteur, 3 à l’intérieur.">
 <defs><pattern id="tiles" width="23" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-29)"><path d="M0 0H23V12H0Z" fill="none" stroke="#ffddbf" stroke-width="1.3"/></pattern>
 <path id="blade" d="M306 130C299 127 286 114 296 110Q309 104 308 114L308 128Z" fill="#c4f5da"/></defs>
@@ -61,6 +66,15 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <article class="box"><h2><span class="point inlet">2</span>Sonde de flux moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
 <article class="box"><h2><span class="point inside">3</span><span id="homeSource">Température intérieure</span></h2><p class="num"><b id="home">—</b> <span>°C</span></p><p id="homeHumidity" hidden></p><p class="note" id="homeNote">En attente du premier relevé</p></article>
 </section>
+<section class="box details" id="motorForcePanel" hidden>
+<div class="line"><h2>Vitesse forcée</h2><small id="forceStatus" hidden></small></div>
+<form id="forceForm">
+<label for="forceSpeed">Vitesse cible · <output id="forceValue" for="forceSpeed">30 %</output></label>
+<input id="forceSpeed" type="range" min="0" max="100" value="30" step="1" aria-describedby="forceHint">
+<p class="note" id="forceHint">Le forçage se termine au prochain arrêt calculé qui suit une demande de ventilation.</p>
+<div class="buttons"><button id="forceSubmit" type="submit" disabled>Forcer la vitesse</button>
+<button id="forceStop" type="button" disabled hidden>Stop</button><p class="note" id="motorControlMessage" role="status"></p></div>
+</form></section>
 <section class="box details" id="radioPanel" hidden><div class="line"><h2>Sonde intérieure sans fil</h2><small id="radioStatus" role="status">Bluetooth à l’arrêt</small></div>
 <dl><div><dt>Température</dt><dd id="radioTemperature">—</dd></div><div><dt>Humidité</dt><dd id="radioHumidity">—</dd></div>
 <div><dt>Tension de la pile</dt><dd id="radioBattery">—</dd></div><div><dt>Dernière mesure</dt><dd id="radioAge">—</dd></div>
@@ -89,7 +103,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <p id="motorEquation">—</p>
 <p class="note" id="motorCondition">—</p>
 <dl>
-<div><dt>Demande théorique à 10 % par °C</dt><dd id="motorRawDemand">—</dd></div>
+<div><dt>Demande théorique à 250 tr/min par °C</dt><dd id="motorRawDemand">—</dd></div>
 <div><dt>Cible automatique après limites</dt><dd id="motorLimitedDemand">—</dd></div>
 <div><dt>PWM appliqué et régime mesuré</dt><dd id="motorApplied">—</dd></div>
 </dl>
@@ -104,27 +118,18 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <option value="4">Probe → Sans fil → Filaire</option>
 <option value="5">Probe → Filaire → Sans fil</option>
 </select><p class="note" id="indoorPriorityMessage" role="status"></p>
-<form id="targetForm"><label for="temperatureTarget">Température intérieure souhaitée (°C)</label>
+<div class="target-layout"><form id="targetForm"><label for="temperatureTarget">Température intérieure souhaitée (°C)</label>
 <input id="temperatureTarget" type="number" min="0" max="50" step="0.1" required style="max-width:210px">
-<div class="buttons"><button id="targetSave" type="submit">Enregistrer</button><p class="note" id="targetMessage" role="status"></p></div></form></section>
-<section class="box test"><div class="line"><h2>Essai manuel du moteur</h2><strong id="testRpm">— tr/min</strong><output id="target" for="slider">20 %</output></div>
-<label for="slider">Consigne PWM</label><input type="range" id="slider" min="15" max="50" value="20" step="1" disabled>
-<p class="note">Le curseur prend la main pendant l’essai. Chaque nouvelle consigne relance le délai de 30 s. Garde cette page ouverte.</p>
-<div class="buttons"><strong id="remaining">Prêt</strong><button id="stop" type="button" disabled>Arrêter</button><p id="motorMsg" role="status">Vérification de la carte…</p></div></section>
-<section class="box details"><div class="line"><h2>Capteurs et alimentation</h2><small>Valeurs brutes et converties</small></div>
-<dl><div><dt>Thermistance du panneau</dt><dd id="panel">—</dd></div><div><dt>Thermistance extérieure</dt><dd id="outside">—</dd></div><div><dt>Alimentation principale</dt><dd id="supply">—</dd></div><div><dt>Mesure sur GPIO 33</dt><dd id="supplySense">—</dd></div><div><dt>Tension d’alim moteur</dt><dd><span id="aux">—</span><small id="auxRaw"></small></dd></div>
-<div><dt>Entrée GPIO 25</dt><dd id="input">—</dd></div><div><dt>Sous-tension détectée</dt><dd id="low">—</dd></div><div><dt>Commande moteur</dt><dd id="command">—</dd></div><div><dt>Consigne active</dt><dd id="duty">—</dd></div></dl></section>
-<footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">Mesures JSON</a><a href="/api/mesures/details">Diagnostic JSON</a><a href="/reboot">Redémarrer</a></nav></footer>
+<div class="buttons"><button id="targetSave" type="submit">Enregistrer</button><p class="note" id="targetMessage" role="status"></p></div></form>
+<figure class="simulation"><figcaption>Simulation de la vitesse</figcaption><p class="note" id="simulationNote"></p>
+<canvas id="speedSimulation" role="img" aria-label="Vitesse cible selon la température du collecteur solaire"></canvas></figure></div></section>
+<footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">JSON simplifié</a><a href="/api/mesures/details">JSON complet</a></nav></footer>
 <noscript>Active JavaScript pour afficher les mesures ou ouvre la page Mesures JSON.</noscript>
 </main><script>
 const el=id=>document.getElementById(id), fmt=n=>Number.isFinite(n)?n.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1}):'—';
 function sensor(id,v,note){
  el(id).textContent=fmt(v?.temperature_C);
  el(id+'Note').textContent=Number.isFinite(v?.humidite_pct)?fmt(v.humidite_pct)+' % d’humidité':note;
-}
-function rawAndConverted(id,raw,value,unit,fallback=''){
- const converted=Number.isFinite(value)?fmt(value)+' '+unit:fallback;
- el(id).textContent=[raw??'—',converted].filter(part=>part!=='').join(' · ');
 }
 function renderRadio(radio,live){
  const panel=el('radioPanel');
@@ -242,6 +247,8 @@ el('probeForm').onsubmit=async event=>{
  finally{save.disabled=false}
 };
 const targetInput=el('temperatureTarget');
+const simulationCanvas=el('speedSimulation');
+let simulationRegulation;
 let targetEdited=false;
 const indoorPriority=el('indoorPriority');
 indoorPriority.onchange=async()=>{
@@ -254,7 +261,67 @@ indoorPriority.onchange=async()=>{
  }catch{message.textContent='Impossible de joindre la centrale.'}
  finally{indoorPriority.disabled=false;refresh()}
 };
-targetInput.oninput=()=>{targetEdited=true};
+function simulatedRpm(mode,inside,target,collector,calculation){
+ const heating=mode==='chauffage';
+ if(!heating&&mode!=='rafraichissement')return 0;
+ const direction=heating?1:-1;
+ const delta=direction*(collector-target);
+ if(direction*(inside-target)>=200||direction*(collector-inside)<=0||delta<=0)return 0;
+ return Math.min(calculation.plafond_tr_min,Math.max(calculation.plancher_tr_min,
+  Math.round(delta*calculation.pente_tr_min_par_C/100)));
+}
+function drawSpeedSimulation(){
+ if(!simulationRegulation)return;
+ const {mode,temperature_interieure_moteur_C:inside,calcul_moteur:calculation}=simulationRegulation;
+ const target=targetInput.valueAsNumber;
+ const note=el('simulationNote');
+ const modes={chauffage:'Chauffage',rafraichissement:'Rafraîchissement',equilibre:'Équilibre'};
+ const ready=Number.isFinite(inside)&&Number.isFinite(target)&&target>=0&&target<=50&&
+  modes[mode]&&Number.isFinite(calculation?.pente_tr_min_par_C);
+ simulationCanvas.hidden=!ready;
+ if(!ready){
+  note.textContent=!Number.isFinite(target)||target<0||target>50?'Saisis une consigne entre 0 et 50 °C.':
+   !Number.isFinite(inside)?'Température intérieure indisponible.':'Mode saisonnier indisponible.';
+  return;
+ }
+ note.textContent=modes[mode]+' · Intérieur '+fmt(inside)+' °C · Consigne '+fmt(target)+' °C';
+ const width=simulationCanvas.clientWidth, height=simulationCanvas.clientHeight;
+ if(!width||!height)return;
+ const ratio=Math.min(2,window.devicePixelRatio||1);
+ simulationCanvas.width=Math.round(width*ratio);simulationCanvas.height=Math.round(height*ratio);
+ const ctx=simulationCanvas.getContext('2d');
+ if(!ctx)return;
+ ctx.scale(ratio,ratio);
+ const left=46,right=width-15,top=24,bottom=height-45;
+ const x=t=>left+(right-left)*(t-500)/4500;
+ const y=rpm=>bottom-(bottom-top)*rpm/calculation.plafond_tr_min;
+ ctx.font='12px system-ui';ctx.fillStyle='#445f59';ctx.strokeStyle='#dbe4dd';
+ ctx.fillText('tr/min',0,13);
+ ctx.textAlign='right';ctx.textBaseline='middle';
+ for(let i=0;i<=5;i++){
+  const rpm=calculation.plafond_tr_min*i/5;
+  ctx.beginPath();ctx.moveTo(left,y(rpm));ctx.lineTo(right,y(rpm));ctx.stroke();
+  ctx.fillText(rpm.toLocaleString('fr-FR'),left-7,y(rpm));
+ }
+ ctx.textAlign='center';ctx.textBaseline='top';
+ for(const degrees of width<360?[5,20,35,50]:[5,15,25,35,45,50])ctx.fillText(degrees,x(degrees*100),bottom+7);
+ ctx.fillText('Collecteur solaire (°C)',(left+right)/2,height-15);
+ const targetCenti=Math.round(100*target), insideCenti=Math.round(100*inside);
+ const direction=mode==='rafraichissement'?-1:1;
+ const threshold=mode==='rafraichissement'?Math.min(targetCenti,insideCenti):Math.max(targetCenti,insideCenti);
+ const atRpm=rpm=>targetCenti+direction*Math.ceil(rpm*100/calculation.pente_tr_min_par_C);
+ const points=[500,5000,threshold,threshold+direction,atRpm(calculation.plancher_tr_min),atRpm(calculation.plafond_tr_min)]
+  .filter(t=>t>=500&&t<=5000).sort((a,b)=>a-b);
+ const rpmAt=t=>simulatedRpm(mode,insideCenti,targetCenti,t,calculation);
+ const speeds=points.map(rpmAt);
+ simulationCanvas.setAttribute('aria-label','Vitesse cible de '+Math.min(...speeds)+' à '+Math.max(...speeds)+
+  ' tours par minute pour un collecteur entre 5 et 50 degrés.');
+ ctx.strokeStyle='#116552';ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.beginPath();
+ points.forEach((t,index)=>index?ctx.lineTo(x(t),y(speeds[index])):ctx.moveTo(x(t),y(speeds[index])));
+ ctx.stroke();
+}
+targetInput.oninput=()=>{targetEdited=true;drawSpeedSimulation()};
+new ResizeObserver(drawSpeedSimulation).observe(simulationCanvas);
 function renderRegulation(regulation,station,live,rpm){
  const indoorLabels={wireless:'Sonde intérieure sans fil',filaire:'Sonde filaire intérieure',
   probe:station?'Sonde '+station.replace(/_/g,' '):'Sonde météo'};
@@ -271,6 +338,8 @@ function renderRegulation(regulation,station,live,rpm){
  if(!regulation)return;
  el('regulationPanel').hidden=false;
  if(!targetEdited)targetInput.value=regulation.consigne_interieure_C??'';
+ simulationRegulation=regulation;
+ drawSpeedSimulation();
  if(!indoorPriority.disabled&&Number.isInteger(regulation.priorite_interieure))
   indoorPriority.value=String(regulation.priorite_interieure);
  const labels={chauffage:'Chauffage · hiver',rafraichissement:'Rafraîchissement · été',equilibre:'Équilibre',
@@ -291,21 +360,21 @@ function renderRegulation(regulation,station,live,rpm){
  const setpoint=format(regulation.consigne_interieure_C,'°C'), threshold=format(calculation.seuil_interieur_C,'°C');
  if(Number.isFinite(calculation.seuil_interieur_C)){
   el('motorEquation').textContent='Test du seuil intérieur · '+temp+' '+(heating?'<':'>')+' '+threshold+
-   ' (consigne '+setpoint+(heating?' + 2 °C':' − 2 °C')+') · ΔT = '+
-   (heating?collector+' − '+temp:temp+' − '+collector)+' = '+format(calculation.delta_C,'°C');
+   ' (consigne '+setpoint+(heating?' + 2 °C':' − 2 °C')+') · ΔT par rapport à la consigne = '+
+   (heating?collector+' − '+setpoint:setpoint+' − '+collector)+' = '+format(calculation.delta_consigne_C,'°C');
  }else el('motorEquation').textContent='Consigne '+setpoint+' · intérieur '+temp+' · collecteur '+collector;
  const conditions={mode:regulation.mode==='equilibre'?'Mode équilibre, ventilateur au repos.':'Mode de pilotage indisponible.',
   mesure:'Une température est indisponible.',seuil:'Le seuil intérieur ne permet pas la ventilation.',
-  delta:'Le collecteur ne permet pas un échange utile.',demande:'Demande thermique positive.'};
+  delta:'Le collecteur ne permet pas un échange utile.',
+  consigne:'Le collecteur n’a pas franchi la consigne dans le sens demandé.',demande:'Demande thermique positive.'};
  el('motorCondition').textContent=(live?'':'Dernier relevé · ')+(conditions[calculation.condition]??'');
- el('motorRawDemand').textContent=format(calculation.demande_brute_pct,'%');
- el('motorLimitedDemand').textContent=format(calculation.demande_limitee_pct,'%')+
-  ' · '+number(calculation.plancher_pct)+'–'+number(calculation.plafond_pct)+' % en marche';
+ el('motorRawDemand').textContent=format(calculation.demande_brute_tr_min,'tr/min');
+ el('motorLimitedDemand').textContent=format(calculation.demande_limitee_tr_min,'tr/min');
  el('motorApplied').textContent=format(calculation.pwm_applique_pct,'%')+' · '+format(rpm,'tr/min');
  const fault=el('motorAutomaticFault');
  const messages=[];
  if(calculation.blocage)messages.push('État automatique · '+calculation.blocage);
- if(calculation.dernier_defaut_automatique)messages.push('Dernier défaut automatique · '+calculation.dernier_defaut_automatique);
+ if(calculation.dernier_defaut_automatique)messages.push('Dernier défaut moteur · '+calculation.dernier_defaut_automatique);
  fault.hidden=!messages.length;
  fault.textContent=messages.join(' / ');
 }
@@ -326,39 +395,18 @@ function render(m,live){
  renderRadio(m.radio,live);
  renderProbe(m.probe,live);
  renderRegulation(m.regulation,m.probe?.station,live,m.ventilateur_tr_min);
- const raw=m.adc_brut_12_bits;
+ renderMotorControl(m,live);
  const conversion=m.analogique;
- rawAndConverted('panel',raw?.thermistance_panneau,conversion?.panneau_C,'°C');
- rawAndConverted('outside',raw?.thermistance_exterieure,conversion?.exterieur_C,'°C',
-                  raw?.thermistance_exterieure===0?'Sonde absente':'');
- const sense=conversion?.gpio33_mV;
  const supply=conversion?.alimentation_V;
- el('supply').textContent=Number.isFinite(supply)?(conversion.alimentation_etalonnage?'':'≈ ')+
-  supply.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' V':'—';
- const supplyRaw=raw?.alimentation_principale;
- el('supplySense').textContent=Number.isFinite(supplyRaw)?
-  supplyRaw+' points ADC'+(Number.isFinite(sense)&&sense>0?' · '+(sense/1000).toLocaleString('fr-FR',{maximumFractionDigits:3})+' V sur la broche':''):'—';
- const rail=conversion?.ligne_12V_V, railRaw=raw?.ligne_12V;
- el('aux').textContent=Number.isFinite(rail)?(conversion.ligne_12V_etalonnage?'':'≈ ')+
-  rail.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' V':'—';
- el('auxRaw').textContent=Number.isFinite(railRaw)?railRaw+' points ADC'+
-  (!Number.isFinite(rail)&&conversion?.gpio34_mV===null?' · hors plage mesurable':''):'';
- el('input').textContent=m.etat_gpio25??'—';el('low').textContent=m.sous_tension_detectee==null?'—':m.sous_tension_detectee?'Oui':'Non';
- el('command').textContent=m.etat_moteur??'—';el('duty').textContent=Number.isFinite(m.consigne_pct)?m.consigne_pct+' %':'—';
- const available=typeof m.essai_moteur==='boolean';
- const automatic=m.regulation_moteur===true;
- el('slider').disabled=!live||!available||(!active&&(m.essai_moteur||m.sous_tension_detectee||m.etat_gpio25!==1||
-  (!automatic&&(m.ventilateur_tr_min!==0||!m.repos_moteur_configure))));
- el('remaining').textContent=m.essai_moteur?(m.reste_essai_s??'—')+' s restantes':active?'En cours…':el('slider').disabled?'Indisponible':'Prêt';
- el('testRpm').textContent=Number.isFinite(m.ventilateur_tr_min)?m.ventilateur_tr_min.toLocaleString('fr-FR')+' tr/min':'— tr/min';
- if(active&&!busy&&m.essai_moteur===false&&performance.now()-began>600)disarm();
- el('stop').disabled=!active&&!m.essai_moteur;
- if(!active&&!errorShown)el('motorMsg').textContent=live?(available?m.etat_moteur:'Banc de test sans moteur'):'Hors ligne';
+ el('supplyVoltage').textContent=Number.isFinite(supply)?supply.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' V':'—';
  const n=m.ventilateur_tr_min, valid=Number.isFinite(n);
+ const nominal=m.ventilateur_nominal_tr_min;
+ const nominalShare=valid&&Number.isFinite(nominal)&&nominal>0?
+  ' · '+(100*n/nominal).toLocaleString('fr-FR',{maximumFractionDigits:1})+' % du nominal':'';
  el('motion').textContent=valid?(n>0?'En rotation':'À l’arrêt'):'État inconnu';
- el('rpm').textContent=(valid?n.toLocaleString('fr-FR'):'—')+' tr/min';
- const blades=el('blades'), pwm=m.consigne_pct;
- const secondsPerTurn=Number.isFinite(pwm)&&pwm>0?2*20/pwm:2;
+ el('rpm').textContent=(valid?n.toLocaleString('fr-FR'):'—')+' tr/min'+nominalShare;
+ const blades=el('blades');
+ const secondsPerTurn=valid&&n>0?Math.min(5,Math.max(0.35,2000/n)):2;
  blades.style.setProperty('--fan-turn',secondsPerTurn+'s');
  blades.classList.toggle('spin',valid&&n>0);
  const missing=!live?'Connexion interrompue':m.lecture_en_cours?'Première lecture…':'Sonde indisponible';
@@ -370,7 +418,7 @@ function render(m,live){
  sensor('roof',{temperature_C:panelTemperature},Number.isFinite(panelTemperature)?'Thermistance du panneau':missing);
  el('fresh').textContent=live?'Relevé à '+new Date().toLocaleTimeString('fr-FR'):'Connexion interrompue';
 }
-let active=false,errorShown=false,pulse=0,busy=false,refreshTimer=0,reading=false,began=0,queued=false,debounce=0,epoch=0;
+let refreshTimer=0,reading=false,motorCommandPending=false;
 let lastMeasures={},failedReads=0;
 async function refresh(){
  if(reading)return;reading=true;clearTimeout(refreshTimer);
@@ -384,46 +432,69 @@ async function refresh(){
   failedReads=Math.min(failedReads+1,3);render(lastMeasures,false);
  }finally{
   reading=false;clearTimeout(timer);
-  refreshTimer=setTimeout(refresh,active?950:5000*(failedReads?2**(failedReads-1):1));
+  refreshTimer=setTimeout(refresh,5000*(failedReads?2**(failedReads-1):1));
  }
 }
-const slider=el('slider');
-function sendMotor(cmd){return fetch('/moteur',{method:'POST',headers:{'X-Venti-Motor':cmd},keepalive:cmd==='stop',signal:AbortSignal.timeout(4000)})}
-function disarm(){active=false;queued=false;busy=false;epoch++;clearInterval(pulse);clearTimeout(debounce);slider.disabled=true}
-async function change(cmd){
- if(busy){queued=true;return}
- const token=epoch;busy=true;errorShown=false;
+const forceSpeed=el('forceSpeed');
+let forceEdited=false;
+function showForcedSelection(m){
+ const percent=forceSpeed.valueAsNumber;
+ const nominal=m.ventilateur_nominal_tr_min;
+ const minimum=m.regulation?.calcul_moteur?.plancher_tr_min;
+ const rpm=percent&&Number.isFinite(nominal)&&Number.isFinite(minimum)?Math.max(minimum,Math.floor(percent*nominal/100)):0;
+ const suffix=Number.isFinite(nominal)&&Number.isFinite(minimum)?' · '+rpm.toLocaleString('fr-FR')+' tr/min':'';
+ el('forceValue').textContent=percent+' %'+suffix;
+}
+forceSpeed.oninput=()=>{forceEdited=true;showForcedSelection(lastMeasures)};
+function renderMotorControl(m,live){
+ const mode=m.mode_pilotage;
+ const showing=typeof mode==='string';
+ const waiting=mode==='force_attente_cycle';
+ const forced=waiting||mode==='force_cycle';
+ const paused=mode==='pause';
+ const seasonal={chauffage:'Chauffage',rafraichissement:'Rafraîchissement',equilibre:'Équilibre',
+  sans_consigne:'Consigne à renseigner',indisponible:'Mode saisonnier indisponible'};
+ el('activeMotorMode').textContent=paused?'Pause':forced?'Vitesse forcée':
+  showing?(seasonal[m.regulation?.mode]??'Automatique'):'Mode en attente';
+ const toggle=el('motorModeToggle');
+ toggle.hidden=!showing;
+ toggle.textContent=paused?'Automatique':'Pause';
+ toggle.dataset.command=paused?'auto':'pause';
+ toggle.disabled=!live||motorCommandPending;
+ el('motorForcePanel').hidden=!showing;
+ el('forceSubmit').disabled=!live||motorCommandPending;
+ forceSpeed.disabled=motorCommandPending;
+ const stop=el('forceStop');
+ stop.hidden=!forced;
+ stop.disabled=!live||motorCommandPending;
+ const status=el('forceStatus');
+ status.hidden=!forced;
+ if(forced){
+  if(!forceEdited&&Number.isFinite(m.forcage_pct))forceSpeed.value=m.forcage_pct;
+  status.textContent=(Number.isFinite(m.forcage_pct)?m.forcage_pct+' % · ':'')+
+   (waiting?'En attente du prochain cycle automatique':'Jusqu’à l’arrêt calculé');
+ }
+ showForcedSelection(m);
+}
+async function setMotorMode(command){
+ if(motorCommandPending)return;
+ motorCommandPending=true;
+ renderMotorControl(lastMeasures,true);
+ const message=el('motorControlMessage');
+ message.textContent='Envoi de la commande…';
  try{
-  const r=await sendMotor(cmd);const text=await r.text();
-  if(token!==epoch)return;
-  if(!r.ok){disarm();errorShown=true;el('motorMsg').textContent=text||'Commande refusée';return}
-  if(cmd.startsWith('start:'))pulse=setInterval(()=>change('set:'+slider.value),1800);
-  el('motorMsg').textContent='Essai en cours';
- }catch(e){
-  if(token!==epoch)return;
-  disarm();errorShown=true;el('motorMsg').textContent=e.message||'Liaison interrompue';
-  sendMotor('stop').catch(()=>{});setTimeout(refresh,250);
- }finally{
-  if(token===epoch){busy=false;if(queued&&active){queued=false;change('set:'+slider.value)}setTimeout(refresh,250)}
- }
+  const response=await fetch('/moteur',{method:'POST',headers:{'X-Venti-Motor':command},signal:AbortSignal.timeout(6000)});
+  message.textContent=(await response.text())||(response.ok?'Commande enregistrée.':'Commande refusée.');
+  if(response.ok)forceEdited=false;
+ }catch{message.textContent='Impossible de joindre la centrale.'}
+ finally{motorCommandPending=false;refresh()}
 }
-slider.oninput=()=>{
- el('target').textContent=slider.value+' %';clearTimeout(debounce);
- el('stop').disabled=false;
- debounce=setTimeout(()=>{
-  if(slider.disabled)return;
-  const start=!active;active=true;began=performance.now();
-  el('remaining').textContent=start?'Demande de démarrage…':'Consigne en cours d’envoi…';
-  change((start?'start:':'set:')+slider.value);
- },140);
+el('motorModeToggle').onclick=()=>setMotorMode(el('motorModeToggle').dataset.command);
+el('forceStop').onclick=()=>setMotorMode('pause');
+el('forceForm').onsubmit=event=>{
+ event.preventDefault();
+ if(forceSpeed.checkValidity())setMotorMode('force-pct:'+forceSpeed.valueAsNumber);
 };
-el('stop').onclick=async()=>{
- disarm();errorShown=false;el('motorMsg').textContent='Arrêt demandé…';
- try{const r=await sendMotor('stop');el('motorMsg').textContent=await r.text()}
- catch{el('motorMsg').textContent='Liaison perdue, vérifie le moteur.'}
- setTimeout(refresh,250);
-};
-window.addEventListener('pagehide',()=>{const running=active;disarm();if(running)sendMotor('stop').catch(()=>{})});
 refresh();
 </script></html>)HTML";
 
@@ -436,7 +507,7 @@ static const char installPage[] = UI_START R"HTML(
 <style>
 main{max-width:620px}.actions{display:grid;gap:14px}.actions h2{font-size:18px}
 .actions .note{margin:8px 0 14px}button{width:100%}#result{padding:12px 0}
-#result:empty{display:none}summary{cursor:pointer}details button{margin-top:10px}
+#result:empty{display:none}
 #install-progress:not([hidden]){display:flex;align-items:center;gap:12px;margin:0 0 16px}
 #install-bar{flex:1;min-width:40px;height:14px;accent-color:#116552}
 #install-percent{font-variant-numeric:tabular-nums;font-weight:650}#open-home:not([hidden]){margin-bottom:16px}
@@ -459,27 +530,17 @@ main{max-width:620px}.actions{display:grid;gap:14px}.actions h2{font-size:18px}
 <section class="box" id="boisurel-section"><h2>Récupération Boisurel</h2>
 <p class="note">Télécharge et vérifie l’application d’origine. Les données et réglages ne sont pas réinstallés.</p>
 <button id="recover" type="button">Restaurer Boisurel depuis GitHub</button></section>
-<details class="box"><summary>Applications déjà en mémoire</summary>
-<p class="note" id="stock-note">Si la carte contient encore la copie d’origine de Boisurel, elle vérifie son empreinte et redémarre dessus. Si la copie est absente, utilise la récupération Boisurel plus haut.</p>
-<button id="stock" type="button" aria-describedby="stock-note">Démarrer Boisurel depuis la mémoire</button>
-<p class="warning" id="rollback-note"><strong>Le retour marque la version active comme invalide pour le démarrage.</strong> La carte choisit une application précédente valide en mémoire. Pour revenir à la version actuelle, tu devras peut-être la réinstaller.</p>
-<button id="rollback" type="button" aria-describedby="rollback-note">Revenir à l’application précédente</button></details>
 </div>
 <footer><nav><a href="https://github.com/sctfic/Venti-connect" rel="noreferrer" target="_blank">Dépôt GitHub</a></nav></footer></main>
 <script>
 const el=id=>document.getElementById(id);
 const form=el('firmware-form'), message=el('result'), image=el('image');
 const progressArea=el('install-progress'), progressBar=el('install-bar'), percent=el('install-percent'), homeLink=el('open-home');
-const buttons=['send','auto','recover','rollback','stock'].map(el);
+const buttons=['send','auto','recover'].map(el);
 const board=')HTML" BUNDLE_NAME R"HTML(', version=')HTML" VENTI_VERSION R"HTML(';
 const referenceSize=)HTML" VENTI_STRING(VENTI_REFERENCE_SIZE) R"HTML(;
 const base='https://raw.githubusercontent.com/sctfic/Venti-connect/main/distribution/';
 el('boisurel-section').hidden=board!=='esp32';
-const storedImage=board==='esp32'?'la copie d’origine de Boisurel':'l’image de référence du banc';
-if(board!=='esp32'){
- el('stock-note').textContent='Si le banc contient encore son image de référence, il vérifie son empreinte et redémarre dessus.';
- el('stock').textContent='Démarrer l’image de référence du banc';
-}
 
 async function perform(action){
  buttons.forEach(button=>button.disabled=true);
@@ -542,23 +603,20 @@ async function download(name,maxSize){
 
 class TransferError extends Error {}
 
-function postImage(path,body,replace=false,uploadStage='',processingStage='Vérification finale par la centrale…'){
+function postImage(path,body,uploadStage,processingStage){
  return new Promise((resolve,reject)=>{
   const request=new XMLHttpRequest();
   request.open('POST',path);
   request.timeout=135000;
   request.setRequestHeader('Content-Type','application/octet-stream');
-  if(replace)request.setRequestHeader('X-Venti-Replace','oui');
-  if(body!==undefined){
-   showProgress(uploadStage,0,body.size??body.byteLength);
-   request.upload.onprogress=event=>showProgress(uploadStage,event.loaded,event.lengthComputable?event.total:0);
-   request.upload.onload=()=>showProgress(processingStage);
-  }else showProgress(processingStage);
+  showProgress(uploadStage,0,body.size??body.byteLength);
+  request.upload.onprogress=event=>showProgress(uploadStage,event.loaded,event.lengthComputable?event.total:0);
+  request.upload.onload=()=>showProgress(processingStage);
   request.onload=()=>resolve(request);
   request.onerror=()=>reject(new TransferError('Connexion interrompue pendant la mise à jour.'));
   request.ontimeout=()=>reject(new TransferError('La centrale a mis trop de temps à répondre.'));
   request.onabort=()=>reject(new TransferError('Envoi interrompu.'));
-  request.send(body??null);
+  request.send(body);
  });
 }
 
@@ -683,7 +741,7 @@ async function verifyReference(file,required){
   if(required)throw Error('La taille du fichier Boisurel ne correspond pas à la référence.');
   return false;
  }
- const check=await postImage('/verification',file,false,'Envoi du fichier pour vérification…',
+ const check=await postImage('/verification',file,'Envoi du fichier pour vérification…',
                              'Contrôle de l’empreinte par la centrale…');
  if(!required&&check.status===400&&check.getResponseHeader('X-Venti-Reference')==='mismatch')return false;
  answer(check);
@@ -693,19 +751,7 @@ async function verifyReference(file,required){
 async function install(path,file,prompt,replace=false,expectedVersion=''){
  if(!confirm(prompt)){message.textContent='Opération annulée.';return false}
  showProgress('Préparation de l’installation…');
- let previousBoot;
- if(file!==undefined)previousBoot=await sendFirmware(path,file,replace);
- else{
-  previousBoot=(await getUpdateStatus())?.demarrage;
-  try{
-   const response=await postImage(path,undefined,replace,'','Sélection de l’application…');
-   answer(response);
-   previousBoot=previousBoot??response.getResponseHeader('X-Venti-Boot');
-  }catch(error){
-   // The SDK rolls back and restarts before replying on this route.
-   if(path!=='/revenir'||!(error instanceof TransferError))throw error;
-  }
- }
+ const previousBoot=await sendFirmware(path,file,replace);
  returnToHomeAfterUpdate(previousBoot,expectedVersion);
  return true;
 }
@@ -721,7 +767,7 @@ el('auto').onclick=()=>perform(async()=>{
   message.textContent='Version '+version+' à jour.';
   return false;
  }
- answer(await postImage('/update/check',data,false,'Envoi du paquet pour vérification…',
+ answer(await postImage('/update/check',data,'Envoi du paquet pour vérification…',
                         'Authentification du paquet par la centrale…'));
  const nextVersion=next.join('.');
  return install('/update/github',data,'Installer la version '+nextVersion+' et redémarrer ?',true,nextVersion);
@@ -746,9 +792,6 @@ el('recover').onclick=()=>perform(async()=>{
  await verifyReference(file,true);
  return install('/boisurel',file,'Restaurer l’application Boisurel vérifiée et redémarrer ?');
 });
-el('stock').onclick=()=>perform(()=>install('/boisurel',undefined,'Vérifier '+storedImage+' en mémoire et redémarrer dessus ?'));
-el('rollback').onclick=()=>perform(()=>install('/revenir',undefined,
- 'Revenir à l’application précédente et marquer la version active comme invalide au démarrage ? Tu devras peut-être la réinstaller pour y revenir.'));
 </script></html>)HTML";
 
 #undef VENTI_STRING

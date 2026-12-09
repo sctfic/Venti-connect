@@ -194,7 +194,7 @@ static esp_err_t beginFirmwareTransfer(httpd_req_t *request) {
     else if (headerEquals(request, "X-Venti-Replace", "oui") && headerEquals(request, "X-Venti-Image", "application"))
         image = FirmwareImage::Application;
     else return sendText(request, "400 Bad Request", "Type d’image ou autorisation de remplacement manquante.");
-    if (motorManual) return sendText(request, "409 Conflict", "Arrête l’essai moteur avant la mise à jour.");
+    if (motorForced()) return sendText(request, "409 Conflict", "Quitte le forçage moteur avant la mise à jour.");
 
     xSemaphoreTake(transferMutex, portMAX_DELAY);
     if (restartScheduled || !enterFirmwareMaintenance()) {

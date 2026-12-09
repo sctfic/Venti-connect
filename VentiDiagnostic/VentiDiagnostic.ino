@@ -22,7 +22,7 @@ struct LocalActionRejection {
 class FirmwareInput;
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.40"
+#define VENTI_VERSION "0.5.01"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -277,7 +277,7 @@ static esp_err_t rebootDevice(httpd_req_t *request) {
     if (!lock || restartScheduled || pendingVerification() || !selectedIsRunning())
         return sendText(request, "409 Conflict", "Redémarrage indisponible. Vérifie l’état OTA.");
     MotorMaintenance motor;
-    if (!motor) return sendText(request, "409 Conflict", "Arrête l’essai moteur avant de redémarrer.");
+    if (!motor) return sendText(request, "409 Conflict", "Quitte le forçage moteur avant de redémarrer.");
     if (!powerForWrite()) return lowSupply(request);
     restartScheduled = true;
     if (esp_timer_start_once(restartTimer, 1500000) != ESP_OK) {
@@ -301,7 +301,7 @@ static esp_err_t restorePrevious(httpd_req_t *request) {
     ScopedFirmwareMaintenance maintenance;
     if (!maintenance.ready()) return firmwareMaintenanceUnavailable(request);
     MotorMaintenance motor;
-    if (!motor) return sendText(request, "409 Conflict", "Arrête l’essai moteur avant de changer de version.");
+    if (!motor) return sendText(request, "409 Conflict", "Quitte le forçage moteur avant de changer de version.");
     if (!powerForWrite()) return lowSupply(request);
     esp_ota_mark_app_invalid_rollback_and_reboot();
     return sendText(request, "500 Internal Server Error", "Le système n’a pas pu redémarrer sur l’application précédente.");
@@ -374,7 +374,7 @@ static esp_err_t processFirmware(FirmwareInput &input, bool restore) {
     if (!restore && !input.replace)
         return input.reply("409 Conflict", "Autorise explicitement le remplacement de l’ancienne application.");
     MotorMaintenance motor;
-    if (!motor) return input.reply("409 Conflict", "Arrête l’essai moteur avant une mise à jour.");
+    if (!motor) return input.reply("409 Conflict", "Quitte le forçage moteur avant une mise à jour.");
     verifiedUntil = 0;
 
     constexpr const char *powerError = "Alimentation insuffisante. Écriture suspendue. Vérifie GPIO 25 et ADC 33.";
@@ -485,24 +485,30 @@ static esp_err_t measures(httpd_req_t *request) {
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "application/json");
 #if CONFIG_IDF_TARGET_ESP32
-    const LocalHistoryPoint climate = readLocalClimate();
+    LocalIndoorSensors sensors;
+    const LocalHistoryPoint climate = readLocalClimate(&sensors);
+    const auto indoor = selectMotorIndoor(sensors, motorIndoorPriority.load());
     char inside[12], humidityInside[12], outside[12], humidityOutside[12], panel[12], rpm[12] = "null";
-    formatHistoryValue(inside, sizeof(inside), climate.inside);
-    formatHistoryValue(humidityInside, sizeof(humidityInside), climate.humidityInside);
+    formatHistoryValue(inside, sizeof(inside), indoor.value);
+    formatHistoryValue(humidityInside, sizeof(humidityInside), indoor.humidity);
     formatHistoryValue(outside, sizeof(outside), climate.intake);
     formatHistoryValue(humidityOutside, sizeof(humidityOutside), climate.humidityIntake);
     formatHistoryValue(panel, sizeof(panel), climate.panel);
     const int speed = fanRpm.load();
     if (speed >= 0) snprintf(rpm, sizeof(rpm), "%d", speed);
+    const auto adc = dashboardAnalog();
+    char supplyV[16];
+    formatAnalogNumber(supplyV, sizeof(supplyV), mainSupplyVoltage(adc.supply, adc.supplyMv));
     char json[340];
-    snprintf(json, sizeof(json), "{\"interieur\":{\"temperature_C\":%s,\"humidite_pct\":%s},"
+    snprintf(json, sizeof(json), "{\"interieur\":{\"source\":\"%s\",\"temperature_C\":%s,\"humidite_pct\":%s},"
              "\"exterieur\":{\"temperature_C\":%s,\"humidite_pct\":%s},\"thermistance\":{\"temperature_C\":%s},"
-             "\"ventilateur_tr_min\":%s,\"mode\":\"%s\"}",
-             inside, humidityInside, outside, humidityOutside, panel, rpm, modeName(regulationStatus().mode));
+             "\"ventilateur_tr_min\":%s,\"alimentation_V\":%s,\"mode\":\"%s\"}",
+             indoor.source, inside, humidityInside, outside, humidityOutside, panel, rpm, supplyV,
+             modeName(regulationStatus().mode));
     return httpd_resp_sendstr(request, json);
 #else
     return httpd_resp_sendstr(request, "{\"interieur\":null,\"exterieur\":null,\"thermistance\":null,"
-                           "\"ventilateur_tr_min\":null,\"mode\":\"indisponible\"}");
+                           "\"ventilateur_tr_min\":null,\"alimentation_V\":null,\"mode\":\"indisponible\"}");
 #endif
 }
 
@@ -546,6 +552,8 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     char configuredHz[12] = "null";
     if (configuredFrequency) snprintf(configuredHz, sizeof(configuredHz), "%lu", static_cast<unsigned long>(configuredFrequency));
     const int rpm = fanRpm.load();
+    const auto controlMode = motorMode.load();
+    const unsigned percent = isMotorForced(controlMode) ? forcedPercent.load() : 0;
     if (rpm >= 0) snprintf(speed, sizeof(speed), "%d", rpm);
     formatAnalogNumber(panelC, sizeof(panelC), thermistorCelsius(panel, -15.0, 135.0));
     const double exterior = thermistorCelsius(outside, -25.0, 60.0);
@@ -559,8 +567,10 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
              "\"alimentation_principale\":%u,\"ligne_12V\":%u},"
              "\"analogique\":{\"panneau_C\":%s,\"exterieur_C\":%s,\"alimentation_V\":%s,\"gpio33_mV\":%u,\"alimentation_etalonnage\":%s,"
              "\"ligne_12V_V\":%s,\"gpio34_mV\":%s,\"ligne_12V_etalonnage\":%s},"
-             "\"ventilateur_tr_min\":%s,\"etat_gpio25\":%d,\"repos_moteur_configure\":%s,\"sous_tension_detectee\":%s,"
-             "\"essai_moteur\":%s,\"regulation_moteur\":%s,\"consigne_pct\":%u,\"reste_essai_s\":%u,\"etat_moteur\":\"%s\","
+             "\"ventilateur_tr_min\":%s,\"ventilateur_nominal_tr_min\":%u,\"etat_gpio25\":%d,"
+             "\"repos_moteur_configure\":%s,\"sous_tension_detectee\":%s,"
+             "\"essai_moteur\":%s,\"regulation_moteur\":%s,\"consigne_tr_min\":%u,\"etat_moteur\":\"%s\","
+             "\"mode_pilotage\":\"%s\",\"forcage_pct\":%u,"
              "\"i2c\":{\"hz\":%u,\"0x44\":\"%s\",\"0x45\":\"%s\",\"age_ms\":%lu,\"timeout_ms\":%u,"
              "\"initialise\":%s,\"hz_configures\":%s,"
              "\"gpio_sda\":%d,\"gpio_scl\":%d,\"gpio12_configure_bas\":%s,"
@@ -570,10 +580,10 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
              inside, intake, roof, waiting ? "true" : "false", panel, outside, supply, rail,
              panelC, outsideC, supplyV, supplySenseMv, mainDividerRatio > 0 ? "true" : "false",
              railV, railPinMv, railDividerRatio > 0 ? "true" : "false",
-             speed, gpio25, motorIdleConfigured && !motorBusy ? "true" : "false",
+             speed, fanRatedRpm, gpio25, motorIdleConfigured && !motorBusy ? "true" : "false",
              stockPowerLow(supply, gpio25 == HIGH) ? "true" : "false",
-             motorManual ? "true" : "false", motorBusy && !motorManual ? "true" : "false",
-             motorPercent.load(), secondsLeft(), motorStatus.load(),
+             isMotorForced(controlMode) ? "true" : "false", motorBusy && controlMode == MotorMode::Automatic ? "true" : "false",
+             motorTargetRpm.load(), motorStatus.load(), motorModeName(controlMode), percent,
              unsigned(frequency), result44.last().status, result45.last().status, age, unsigned(sensorTimeoutMs),
              busInitialized ? "true" : "false", configuredHz,
              int(profile.sda), int(profile.scl), sensorPowerPinConfigured ? "true" : "false",
@@ -581,7 +591,7 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     if (length < 0 || size_t(length) >= sizeof(json))
         return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
     if (dashboard) {
-        char radio[520], probe[720], regulation[832];
+        char radio[520], probe[720], regulation[896];
         formatRadioStatus(radio, sizeof(radio));
         formatProbeStatus(probe, sizeof(probe));
         formatRegulation(regulation, sizeof(regulation));
@@ -642,7 +652,7 @@ void setup() {
     analogSetAttenuation(ADC_11db);
     sampleDashboardAnalog();
     tachometerReady = startTachometer();
-    prepareMotorTest();
+    prepareMotor();
     readRadioName();
     restoreLocalHistory();
     loadProbeSettings();
@@ -697,7 +707,7 @@ void setup() {
         {"/api/historique/venti", HTTP_GET, localHistoryResponse, nullptr},
         {"/api/historique/probe", HTTP_GET, probeHistoryResponse, nullptr},
 #endif
-        {"/moteur", HTTP_POST, manualMotor, nullptr},
+        {"/moteur", HTTP_POST, controlMotor, nullptr},
         {"/api/update/status", HTTP_GET, updateStatus, nullptr},
         {"/api/update/transfer", HTTP_GET, firmwareProgressResponse, nullptr},
         {"/api/update/transfer", HTTP_POST, beginFirmwareTransfer, nullptr},

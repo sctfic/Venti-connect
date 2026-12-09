@@ -21,7 +21,7 @@ static esp_err_t processPackage(FirmwareInput &input, bool install) {
     if (!lock || restartScheduled || pendingVerification() || !selectedIsRunning())
         return input.reply("409 Conflict", "Carte indisponible pour la mise à jour.");
     MotorMaintenance motor(install);
-    if (!motor) return input.reply("409 Conflict", "Arrête l’essai moteur avant la mise à jour.");
+    if (!motor) return input.reply("409 Conflict", "Quitte le forçage moteur avant la mise à jour.");
     constexpr size_t headerBytes = 20;
     static uint8_t approved[headerBytes];
     static int64_t until;

@@ -2,7 +2,11 @@
 
 [Schéma et GPIO](README.md) · [Capteurs](capteurs.md)
 
-La 0.3.0 conserve les sorties au repos. Les séquences ci-dessous proviennent de l’analyse de l’application Boisurel. Il manque le schéma de puissance, la référence du moteur et les caractéristiques des entrées. Le connecteur du ventilateur ne doit pas être assimilé aux broches logiques de l’ESP32.
+La 0.3.0 conserve les sorties au repos. Les séquences ci-dessous proviennent de l’analyse de l’application Boisurel. Le schéma de puissance et les caractéristiques des entrées restent à confirmer.
+
+## Régime nominal du ventilateur
+
+L’étiquette de la VentiConnect indique **CGD12038HH12B**, **12 V CC**, **1,3 A**. Le tableau CGFAN donne **5 000 tr/min** pour la variante `CGD12038HH12X` de mêmes tension et courant. Le tableau public emploie le suffixe `X`. L’accueil prend ce régime comme référence pour la vitesse mesurée et publie la référence en tr/min dans `ventilateur_nominal_tr_min` dans le JSON détaillé. Ainsi, 2 500 tr/min s’affichent à 50 % du nominal. [Tableau CGFAN 12038](https://rdfans.com/wp-content/uploads/2024/10/12038E_data.jpg)
 
 ## Signaux de commande
 
@@ -25,6 +29,10 @@ Le calcul observé à `0x400e383e–0x400e3884` est cohérent avec deux impulsio
 
 Le diagnostic distingue une mesure de zéro tour d’une absence de mesure. En cas d’erreur du compteur, le champ `ventilateur_tr_min` vaut `null`. Le comptage seul ne prouve pas que le débit d’air est suffisant.
 
+Dans Boisurel 260311, `M` dans `/JsonConf.json` fixe le seuil de réduction en survitesse. La valeur de démarrage compilée et celle du fichier de configuration archivé sont toutes deux de **8 000 tr/min**. À partir de ce seuil, le chemin observé réduit le PWM de 35 points bruts par contrôle. Le meilleur régime relevé dans les trames fournies est de **5 160 tr/min** pour `RM1650`, soit environ **81 % PWM**. Voir `0x400defcc–0x400defea` pour le chargement du réglage et `0x400e387c–0x400e38bd` pour la réduction. [Relevés Boisurel](recupinfo.md)
+
+En pilotage automatique, la cible augmente de 250 tr/min par degré d’écart utile à la consigne. Elle vaut zéro quand la régulation demande l’arrêt. En marche, les cibles automatique et forcée sont limitées à 100–5 000 tr/min. Le firmware ajuste le PWM à chaque mesure du compte-tours. Il coupe la commande à partir de 5 500 tr/min mesurés ou en cas de perte du retour de rotation. Le régime stable minimal du ventilateur installé reste à vérifier sur la centrale.
+
 ## Seuils bruts rencontrés
 
 | Situation | Valeurs et comportement observés | Repère mémoire |
@@ -45,6 +53,8 @@ Dans Boisurel 260311, la supervision stocke directement la lecture de GPIO 33 à
 Depuis la 0.4.5, l’écran « Capteurs et alimentation » distingue la mesure sur GPIO 33, en points ADC et en volts sur la broche, de la tension d’alimentation avant le pont diviseur. Le brut est une moyenne de 16 lectures. La mesure en millivolts provient d’une lecture séparée, convertie avec l’étalonnage ADC du pilote Arduino. Pour obtenir la tension d’alimentation, relever le rapport du pont ou mesurer simultanément la tension d’alimentation et celle sur l’entrée ESP32. Créer ensuite `VentiDiagnostic/Alimentation.local.h` avec une définition `#define VENTI_MAIN_DIVIDER_RATIO` suivie du rapport observé. La tension affichée vaut `gpio33_mV × rapport / 1000`. Sans rapport connu, `alimentation_V` reste à `null`. La protection moteur continue d’utiliser les seuils en points ADC. [API ADC d’Espressif](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/adc.html)
 
 Depuis la 0.4.9, le diagnostic convertit aussi la moyenne de 16 lectures du GPIO 34 en millivolts sur la broche. La 0.4.10 applique par défaut la convention `points / 100` pour le rail. Ainsi `1151` se lit `11,51 V`. Cette lecture reste estimée tant que le rail n’a pas été mesuré au multimètre. Pour étalonner la ligne, mesurer sa tension réelle et la diviser par la tension correspondante du GPIO 34 publiée dans `analogique.gpio34_mV`, exprimée en volts. Renseigner le rapport sous `#define VENTI_12V_DIVIDER_RATIO` dans `VentiDiagnostic/Alimentation.local.h`. L’API publie le résultat dans `analogique.ligne_12V_V` et indique si le rapport a été configuré dans `analogique.ligne_12V_etalonnage`. [Conversion ADC Espressif](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32/api-reference/peripherals/adc.html#adc-calibration)
+
+Sur la centrale étalonnée, le multimètre a donné 23,9 V pour une lecture de 2 205 mV sur GPIO 33, soit un rapport de 10,839. Le rapport est configuré dans `Alimentation.local.h` pour cette centrale. L’accueil et `/api/mesures` affichent la tension en volts. `/api/mesures/details` conserve aussi le brut ADC et les millivolts de GPIO 33.
 
 Le champ `journal_moteur` contient la dernière commande significative ou refusée, le dernier PWM appliqué et le dernier motif d’arrêt. Un arrêt côté firmware fournit les dernières valeurs contrôlées de GPIO 25, des ADC 33 et 34, le régime et le PWM précédant l’arrêt. La valeur `-1` signale un contrôle indisponible ou jamais effectué. Les renouvellements à consigne inchangée n’effacent pas le compte rendu du démarrage.
 
