@@ -78,6 +78,16 @@ if ($Carte -eq 'ESP32-S3') {
     $carteArduino = 'esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PartitionScheme=default'
     $nomImage = 'VentiDiagnostic-banc.esp32s3.bin'
 } else {
+    $nimbleVersion = '2.3.9'
+    $nimbleManifest = Join-Path $env:ARDUINO_DIRECTORIES_USER 'libraries\NimBLE-Arduino\library.properties'
+    if (!(Test-Path -LiteralPath $nimbleManifest) -or
+        !(Select-String -LiteralPath $nimbleManifest -Pattern "^version=$([regex]::Escape($nimbleVersion))$" -Quiet)) {
+        & $cli lib install "NimBLE-Arduino@$nimbleVersion"
+        if ($LASTEXITCODE -ne 0) { throw 'Installation de NimBLE-Arduino impossible.' }
+    }
+    $nimbleFlags = '-DCONFIG_BT_NIMBLE_MAX_CONNECTIONS=1 -DCONFIG_BT_NIMBLE_ROLE_CENTRAL_DISABLED -DCONFIG_BT_NIMBLE_ROLE_OBSERVER_DISABLED'
+    $optionsFlash += @('--build-property', "compiler.c.extra_flags=$nimbleFlags",
+                       '--build-property', "compiler.cpp.extra_flags=$nimbleFlags")
     $carteArduino = 'esp32:esp32:esp32:FlashSize=8M,PartitionScheme=default,FlashMode=qout,FlashFreq=40'
     # The Arduino 2.0.17 QOUT menu otherwise emits a DOUT application.
     $capaciteApplication = 0x200000

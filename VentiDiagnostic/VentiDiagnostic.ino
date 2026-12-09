@@ -22,7 +22,7 @@ struct LocalActionRejection {
 class FirmwareInput;
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.4.32"
+#define VENTI_VERSION "0.4.40"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -229,15 +229,25 @@ static esp_err_t lowSupply(httpd_req_t *request) {
     return sendText(request, "503 Service Unavailable", "Alimentation insuffisante. Écriture suspendue. Vérifie GPIO 25 et ADC 33.");
 }
 
+#if CONFIG_IDF_TARGET_ESP32
+static unsigned probeStackAvailable();
+#endif
+
 static esp_err_t updateStatus(httpd_req_t *request) {
-    char json[360];
+    char json[480], probeStack[12] = "null";
+#if CONFIG_IDF_TARGET_ESP32
+    snprintf(probeStack, sizeof(probeStack), "%u", probeStackAvailable());
+#endif
     snprintf(json, sizeof(json), "{\"demarrage\":\"%s\",\"version\":\"%s\",\"redemarrage\":%s,"
              "\"raison_reinitialisation\":%d,\"age_demarrage_s\":%llu,\"memoire_libre_octets\":%u,"
-             "\"memoire_min_octets\":%u,\"bloc_libre_max_octets\":%u,\"pile_http_disponible_octets\":%u}",
+             "\"memoire_min_octets\":%u,\"bloc_libre_max_octets\":%u,\"pile_http_disponible_octets\":%u,"
+             "\"memoire_interne_libre_octets\":%u,\"bloc_interne_max_octets\":%u,\"pile_probe_disponible_octets\":%s}",
              otaBootId, VENTI_VERSION, restartScheduled ? "true" : "false", int(esp_reset_reason()),
              static_cast<unsigned long long>(esp_timer_get_time() / 1000000), unsigned(esp_get_free_heap_size()),
              unsigned(esp_get_minimum_free_heap_size()), unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT)),
-             unsigned(uxTaskGetStackHighWaterMark(nullptr)));
+             unsigned(uxTaskGetStackHighWaterMark(nullptr)),
+             unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+             unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)), probeStack);
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
     httpd_resp_set_type(request, "application/json");
     return httpd_resp_sendstr(request, json);
@@ -571,7 +581,7 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     if (length < 0 || size_t(length) >= sizeof(json))
         return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
     if (dashboard) {
-        char radio[520], probe[720], regulation[390];
+        char radio[520], probe[720], regulation[832];
         formatRadioStatus(radio, sizeof(radio));
         formatProbeStatus(probe, sizeof(probe));
         formatRegulation(regulation, sizeof(regulation));
@@ -677,6 +687,7 @@ void setup() {
         {"/reglages/probe", HTTP_POST, saveProbeSettings, nullptr},
         {"/api/probe/stations", HTTP_POST, probeStationsResponse, nullptr},
         {"/api/debug/bluetooth", HTTP_GET, bluetoothBootTraceResponse, nullptr},
+        {"/api/debug/bluetooth/liaison", HTTP_GET, radioLinkResponse, nullptr},
         {"/reglages/bluetooth/reessayer", HTTP_POST, requestBluetoothStart, nullptr},
         {"/reglages/consigne", HTTP_POST, saveTemperatureTarget, nullptr},
         {"/reglages/priorite-interieure", HTTP_POST, saveIndoorPriority, nullptr},
@@ -800,7 +811,7 @@ static bool startupOtaIdle() {
 
 static void bluetoothStartupWorker(void *) {
     startRadioReceiver();
-    retainedBluetoothTrace.finished = true;
+    finishBluetoothTrace();
     bluetoothStarting = false;
     wakeProbeAfterMaintenance();
     vTaskDelete(nullptr);
@@ -832,8 +843,8 @@ void loop() {
             portEXIT_CRITICAL(&radioLock);
             if (xTaskCreate(bluetoothStartupWorker, "venti-ble", 6144, nullptr, 1, nullptr) != pdPASS) {
                 recordBluetoothMemory();
-                markBluetoothBoot(BluetoothBootStage::Device, BluetoothBootPhase::Failed, ESP_ERR_NO_MEM);
-                retainedBluetoothTrace.finished = true;
+                markBluetoothBoot(BluetoothBootStage::NimbleInit, BluetoothBootPhase::Failed, ESP_ERR_NO_MEM);
+                finishBluetoothTrace();
                 portENTER_CRITICAL(&radioLock);
                 radioStatus.state = "erreur";
                 portEXIT_CRITICAL(&radioLock);
@@ -842,13 +853,15 @@ void loop() {
             }
         }
     }
-    if (bluetoothActivation == BluetoothActivation::Started && !bluetoothStarting) pollRadioReceiver();
+    if (bluetoothActivation == BluetoothActivation::Started && !bluetoothStarting) {
+        if (bluetoothTraceFlashPending && !firmwareMaintenance && !restartScheduled &&
+            bluetoothTraceFlashPending.exchange(false)) saveBluetoothTrace();
+        pollRadioReceiver();
+    }
     if (bluetoothActivation == BluetoothActivation::Started && bluetoothStarting && now - bluetoothStartedAt >= 15000UL &&
         !firmwareMaintenance && !motorBusy && !restartScheduled) {
         OtaLock ota;
         if (ota && bluetoothStarting && !firmwareMaintenance && !motorBusy && !restartScheduled) {
-            retainedBluetoothTrace.guarded = true;
-            __sync_synchronize();
             restartScheduled = true;
             ESP.restart();
         }

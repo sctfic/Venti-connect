@@ -37,7 +37,7 @@ Depuis la 0.4.16, le navigateur mesure les octets téléchargés et envoyés. La
 
 Depuis la 0.4.30, le Bluetooth reste à l’arrêt à chaque démarrage. Il se lance sur demande depuis l’accueil, lorsque le moteur et la mise à jour sont au repos.
 
-Sur l’ESP32 natif, `/api/debug/bluetooth` affiche les repères Bluetooth du démarrage précédent, avec l’identifiant du démarrage, la cause de la réinitialisation et le temps écoulé à chaque étape. Un repère `avant` sans repère `apres` ni `echec` indique que le firmware a atteint l’étape sans en enregistrer la fin. Le résultat des annonces Bluetooth peut arriver séparément. Après une coupure d’alimentation, l’API indique que la trace précédente est indisponible.
+Sur l’ESP32 natif, `/api/debug/bluetooth` affiche le dernier essai Bluetooth, l’identifiant de son démarrage et le temps écoulé à chaque étape. Depuis la 0.4.34, la centrale sauvegarde la trace avant chaque étape d’initialisation et à la fin de l’essai. Elle relit le dernier point sauvegardé après une coupure d’alimentation. Un repère `avant` sans repère `apres` ni `echec` indique que le firmware a atteint l’étape sans en avoir conservé la fin. La trace indique aussi la RAM interne libre et le plus grand bloc disponible. Le champ `etapes_sauvees_flash` indique le nombre d’étapes écrites en flash, et `erreur_flash` donne le code d’erreur d’écriture ou de lecture, ou zéro.
 
 ## Préparer la distribution
 

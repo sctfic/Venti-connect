@@ -130,6 +130,9 @@ struct ProbeState {
 static ProbeState probeState;
 static portMUX_TYPE probeLock = portMUX_INITIALIZER_UNLOCKED;
 static TaskHandle_t probeTask;
+static unsigned probeStackAvailable() {
+    return probeTask ? unsigned(uxTaskGetStackHighWaterMark(probeTask)) : 0;
+}
 static std::atomic<bool> probeBusy{false};
 static constexpr size_t probeMaxJson = 32 * 1024;
 static constexpr size_t probeSeriesMaxJson = 64 * 1024;
@@ -1140,6 +1143,9 @@ static constexpr unsigned thermalDemand(SeasonalMode mode, int target, int insid
          : mode == SeasonalMode::Cooling && inside > target - 200 && inside > panel ? unsigned(inside - panel)
          : 0;
 }
+static constexpr unsigned limitedMotorPercent(unsigned delta) {
+    return delta ? min(maxTestPercent, max(minTestPercent, (delta + 5U) / 10U)) : 0;
+}
 static_assert(thermalDemand(SeasonalMode::Heating, 2100, 2299, 2500) == 201 &&
               thermalDemand(SeasonalMode::Heating, 2100, 2300, 2500) == 0 &&
               thermalDemand(SeasonalMode::Cooling, 2100, 1901, 1500) == 401 &&
@@ -1148,23 +1154,27 @@ static_assert(thermalDemand(SeasonalMode::Heating, 2100, 2299, 2500) == 201 &&
 struct SelectedIndoorTemperature {
     const char *source;
     int16_t value;
+    int16_t humidity;
 };
 
 static SelectedIndoorTemperature selectMotorIndoor(const LocalIndoorSensors &local, uint8_t order) {
     portENTER_CRITICAL(&probeLock);
     const auto probe = probeState.reading.insideTemperature;
+    const auto probeHumidity = probeState.reading.insideHumidity;
     const auto received = probeState.reading.receivedMs;
     portEXIT_CRITICAL(&probeLock);
     const uint64_t now = esp_timer_get_time() / 1000;
-    const int16_t probeValue = received && now - received <= probeIndoorFreshMs ? historyValue(probe) : noHistoryValue;
+    const bool freshProbe = received && now - received <= probeIndoorFreshMs;
     const SelectedIndoorTemperature candidates[] = {
-        {"wireless", local.wireless}, {"filaire", local.wired}, {"probe", probeValue},
+        {"wireless", local.wireless, local.wirelessHumidity},
+        {"filaire", local.wired, local.wiredHumidity},
+        {"probe", historyValue(freshProbe ? probe : NAN), historyValue(freshProbe ? probeHumidity : NAN)},
     };
     for (const auto source : motorIndoorOrders[order]) {
         const auto candidate = candidates[uint8_t(source)];
         if (candidate.value != noHistoryValue) return candidate;
     }
-    return {"aucune", noHistoryValue};
+    return {"aucune", noHistoryValue, noHistoryValue};
 }
 
 static unsigned automaticPercent() {
@@ -1174,19 +1184,38 @@ static unsigned automaticPercent() {
     const auto climate = readLocalClimate(&sensors);
     const auto indoor = selectMotorIndoor(sensors, motorIndoorPriority.load());
     const unsigned delta = thermalDemand(status.mode, status.target, indoor.value, climate.panel);
-    // Delta is in hundredths of a degree. Respect the validated PWM range and starting floor.
-    return delta ? min(maxTestPercent, max(minTestPercent, (delta + 5U) / 10U)) : 0;
+    return limitedMotorPercent(delta);
 }
 
 static void formatRegulation(char *buffer, size_t capacity) {
     const auto status = regulationStatus();
     const auto &decision = status.decision;
-    char setpoint[12], mean[12], usedMean[12], usedTarget[12], evaluated[16] = "null", indoorValue[12];
+    char setpoint[12], mean[12], usedMean[12], usedTarget[12], evaluated[16] = "null", indoorValue[12], indoorHumidity[12];
     LocalIndoorSensors sensors;
-    readLocalClimate(&sensors);
+    const auto climate = readLocalClimate(&sensors);
     const uint8_t order = motorIndoorPriority.load();
     const auto indoor = selectMotorIndoor(sensors, order);
+    const auto mode = status.mode;
+    const bool heating = mode == SeasonalMode::Heating;
+    const bool activeMode = heating || mode == SeasonalMode::Cooling;
+    const int16_t threshold = activeMode && status.target != noHistoryValue
+                              ? status.target + (heating ? 200 : -200) : noHistoryValue;
+    const int16_t signedDelta = activeMode && indoor.value != noHistoryValue && climate.panel != noHistoryValue
+                                ? (heating ? climate.panel - indoor.value : indoor.value - climate.panel) : noHistoryValue;
+    const unsigned demand = thermalDemand(mode, status.target, indoor.value, climate.panel);
+    const char *condition = !activeMode ? "mode" : signedDelta == noHistoryValue ? "mesure" :
+                            (heating ? indoor.value >= threshold : indoor.value <= threshold) ? "seuil" :
+                            signedDelta <= 0 ? "delta" : "demande";
+    char collector[12], limit[12], delta[12], rawPercent[12];
+    formatHistoryValue(collector, sizeof(collector), climate.panel);
+    formatHistoryValue(limit, sizeof(limit), threshold);
+    formatHistoryValue(delta, sizeof(delta), signedDelta);
+    formatHistoryValue(rawPercent, sizeof(rawPercent), demand, 10);
+    portENTER_CRITICAL(&motorLogLock);
+    const auto motor = automaticMotorDiagnostic;
+    portEXIT_CRITICAL(&motorLogLock);
     formatHistoryValue(indoorValue, sizeof(indoorValue), indoor.value);
+    formatHistoryValue(indoorHumidity, sizeof(indoorHumidity), indoor.humidity);
     formatHistoryValue(setpoint, sizeof(setpoint), status.target);
     formatHistoryValue(mean, sizeof(mean), status.latestAverage);
     formatHistoryValue(usedMean, sizeof(usedMean), decision.average);
@@ -1196,9 +1225,17 @@ static void formatRegulation(char *buffer, size_t capacity) {
     snprintf(buffer, capacity, "{\"consigne_interieure_C\":%s,\"moyenne_exterieure_72h_C\":%s,"
              "\"mode\":\"%s\",\"points_exterieurs\":%u,\"jours_couverts\":%u,"
              "\"calcul_mode_utc\":%s,\"consigne_calcul_mode_C\":%s,\"moyenne_calcul_mode_C\":%s,"
-             "\"priorite_interieure\":%u,\"source_interieure_moteur\":\"%s\",\"temperature_interieure_moteur_C\":%s}",
+             "\"priorite_interieure\":%u,\"source_interieure_moteur\":\"%s\",\"temperature_interieure_moteur_C\":%s,"
+             "\"humidite_interieure_moteur_pct\":%s,"
+             "\"calcul_moteur\":{\"collecteur_C\":%s,\"seuil_interieur_C\":%s,\"delta_C\":%s,"
+             "\"condition\":\"%s\",\"demande_brute_pct\":%s,\"demande_limitee_pct\":%u,"
+             "\"plancher_pct\":%u,\"plafond_pct\":%u,\"pwm_applique_pct\":%u,"
+             "\"blocage\":\"%s\",\"dernier_defaut_automatique\":\"%s\"}}",
              setpoint, mean, modeName(status.mode), status.count, status.days, evaluated, usedTarget, usedMean,
-             unsigned(order), indoor.source, indoorValue);
+             unsigned(order), indoor.source, indoorValue, indoorHumidity,
+             collector, limit, delta, condition, rawPercent, limitedMotorPercent(demand),
+             minTestPercent, maxTestPercent, (motor.appliedDuty * 100U + 1023U) / 2047U,
+             motor.blocker ? motor.blocker : "", motor.lastFault ? motor.lastFault : "");
 }
 
 static esp_err_t probeHistoryResponse(httpd_req_t *request) {

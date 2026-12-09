@@ -57,15 +57,15 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <circle cx="219" cy="97" r="14" fill="#f6d1af"/><circle cx="331" cy="106" r="14" fill="#a1dfd0"/><circle cx="326" cy="199" r="14" fill="#cae4fb"/>
 <g text-anchor="middle" fill="#193f43" font-size="15" font-weight="700"><text x="219" y="102">1</text><text x="331" y="111">2</text><text x="326" y="204">3</text></g></svg></section>
 <section class="cards">
-<article class="box"><h2><span class="point roof">1</span>Température collecteur thermique</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Thermistance du collecteur</p></article>
+<article class="box"><h2><span class="point roof">1</span>Sonde collecteur thermique</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Thermistance du collecteur</p></article>
 <article class="box"><h2><span class="point inlet">2</span>Sonde de flux moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
-<article class="box"><h2><span class="point inside">3</span><span id="homeSource">Température intérieure</span></h2><p class="num"><b id="home">—</b> <span>°C</span></p><p class="note" id="homeNote">En attente du premier relevé</p></article>
+<article class="box"><h2><span class="point inside">3</span><span id="homeSource">Température intérieure</span></h2><p class="num"><b id="home">—</b> <span>°C</span></p><p id="homeHumidity" hidden></p><p class="note" id="homeNote">En attente du premier relevé</p></article>
 </section>
 <section class="box details" id="radioPanel" hidden><div class="line"><h2>Sonde intérieure sans fil</h2><small id="radioStatus" role="status">Bluetooth à l’arrêt</small></div>
 <dl><div><dt>Température</dt><dd id="radioTemperature">—</dd></div><div><dt>Humidité</dt><dd id="radioHumidity">—</dd></div>
-<div><dt>Pile · valeur brute</dt><dd id="radioBattery">—</dd></div><div><dt>Dernière mesure</dt><dd id="radioAge">—</dd></div>
+<div><dt>Tension de la pile</dt><dd id="radioBattery">—</dd></div><div><dt>Dernière mesure</dt><dd id="radioAge">—</dd></div>
 <div><dt>Trames valides</dt><dd id="radioFrames">—</dd></div></dl>
-<div class="buttons"><a href="/api/debug/bluetooth">Diagnostic Bluetooth</a>
+<div class="buttons"><a href="/api/debug/bluetooth">Diagnostic Bluetooth</a><a href="/api/debug/bluetooth/liaison">Journal des échanges</a>
 <button id="radioRetry" type="button" hidden>Démarrer le Bluetooth</button><p class="note" id="radioRetryMessage" role="status"></p></div></section>
 <section class="box details" id="probePanel" hidden><div class="line"><h2>Météo Probe</h2><small id="probeStatus" role="status">En attente…</small></div>
 <dl><div><dt>Température extérieure</dt><dd id="probeTemperature">—</dd></div><div><dt>Humidité extérieure</dt><dd id="probeHumidity">—</dd></div>
@@ -83,6 +83,18 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <div class="line"><h2>Mode saisonnier</h2><a href="/historique">Historique et prévisions</a></div>
 <dl><div><dt>Mode calculé</dt><dd id="seasonMode">—</dd></div>
 <div><dt id="seasonMeanLabel">Moyenne extérieure sur 72 h</dt><dd id="seasonMean">—</dd></div></dl>
+<p class="note">Calcul à 19 h. Chauffage si la moyenne est à plus de 0,6 °C sous la consigne, rafraîchissement si elle est à plus de 0,6 °C au-dessus. Entre les deux, le ventilateur reste au repos.</p>
+<section class="details" id="motorCalculation" hidden>
+<h3>Calcul du pilotage moteur</h3>
+<p id="motorEquation">—</p>
+<p class="note" id="motorCondition">—</p>
+<dl>
+<div><dt>Demande théorique à 10 % par °C</dt><dd id="motorRawDemand">—</dd></div>
+<div><dt>Cible automatique après limites</dt><dd id="motorLimitedDemand">—</dd></div>
+<div><dt>PWM appliqué et régime mesuré</dt><dd id="motorApplied">—</dd></div>
+</dl>
+<p class="note" id="motorAutomaticFault" hidden></p>
+</section>
 <label for="indoorPriority">Priorité des sources intérieures</label>
 <select id="indoorPriority" style="display:block;width:100%;margin:6px 0 8px;padding:10px;font:inherit">
 <option value="0">Sans fil → Filaire → Probe</option>
@@ -123,7 +135,8 @@ function renderRadio(radio,live){
  el('radioStatus').textContent=live?(labels[radio?.etat]??'État inconnu'):'Connexion interrompue';
  el('radioTemperature').textContent=Number.isFinite(radio?.temperature_C)?fmt(radio.temperature_C)+' °C':'—';
  el('radioHumidity').textContent=Number.isFinite(radio?.humidite_pct)?fmt(radio.humidite_pct)+' %':'—';
- el('radioBattery').textContent=radio?.pile_brute??'—';
+ const battery=radio?.tension_pile_V;
+ el('radioBattery').textContent=Number.isFinite(battery)?'≈ '+battery.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' V':'—';
  el('radioAge').textContent=Number.isFinite(radio?.age_ms)?'Il y a '+Math.floor(radio.age_ms/1000).toLocaleString('fr-FR')+' s':'—';
  el('radioFrames').textContent=radio?.trames_valides??'—';
  const button=el('radioRetry');
@@ -242,14 +255,17 @@ indoorPriority.onchange=async()=>{
  finally{indoorPriority.disabled=false;refresh()}
 };
 targetInput.oninput=()=>{targetEdited=true};
-function renderRegulation(regulation,station,live){
+function renderRegulation(regulation,station,live,rpm){
  const indoorLabels={wireless:'Sonde intérieure sans fil',filaire:'Sonde filaire intérieure',
-  probe:station?'Probe · '+station:'Température intérieure Probe'};
+  probe:station?'Sonde '+station.replace(/_/g,' '):'Sonde météo'};
  const indoor=regulation?.temperature_interieure_moteur_C;
+ const humidity=regulation?.humidite_interieure_moteur_pct;
  const source=indoorLabels[regulation?.source_interieure_moteur];
  const hasIndoor=source&&Number.isFinite(indoor);
  el('homeSource').textContent=hasIndoor?source:'Température intérieure';
  el('home').textContent=hasIndoor?indoor.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:2}):'—';
+ el('homeHumidity').hidden=!hasIndoor;
+ el('homeHumidity').textContent=Number.isFinite(humidity)?fmt(humidity)+' % d’humidité relative':'Humidité relative indisponible';
  el('homeNote').textContent=live?(hasIndoor?'Utilisée pour le pilotage moteur':'Aucune source disponible'):
   (hasIndoor?'Dernière valeur reçue · connexion interrompue':'Connexion interrompue');
  if(!regulation)return;
@@ -265,6 +281,33 @@ function renderRegulation(regulation,station,live){
  el('seasonMeanLabel').textContent='Moyenne extérieure sur 72 h'+(hasCalculation?' au dernier calcul':'');
  const mean=hasCalculation?usedMean:regulation.moyenne_exterieure_72h_C;
  el('seasonMean').textContent=Number.isFinite(mean)?mean.toLocaleString('fr-FR',{maximumFractionDigits:2})+' °C':'—';
+ const calculation=regulation.calcul_moteur;
+ el('motorCalculation').hidden=!calculation;
+ if(!calculation)return;
+ const number=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2});
+ const format=(n,unit)=>Number.isFinite(n)?number(n)+' '+unit:'—';
+ const heating=regulation.mode==='chauffage';
+ const temp=format(indoor,'°C'), collector=format(calculation.collecteur_C,'°C');
+ const setpoint=format(regulation.consigne_interieure_C,'°C'), threshold=format(calculation.seuil_interieur_C,'°C');
+ if(Number.isFinite(calculation.seuil_interieur_C)){
+  el('motorEquation').textContent='Test du seuil intérieur · '+temp+' '+(heating?'<':'>')+' '+threshold+
+   ' (consigne '+setpoint+(heating?' + 2 °C':' − 2 °C')+') · ΔT = '+
+   (heating?collector+' − '+temp:temp+' − '+collector)+' = '+format(calculation.delta_C,'°C');
+ }else el('motorEquation').textContent='Consigne '+setpoint+' · intérieur '+temp+' · collecteur '+collector;
+ const conditions={mode:regulation.mode==='equilibre'?'Mode équilibre, ventilateur au repos.':'Mode de pilotage indisponible.',
+  mesure:'Une température est indisponible.',seuil:'Le seuil intérieur ne permet pas la ventilation.',
+  delta:'Le collecteur ne permet pas un échange utile.',demande:'Demande thermique positive.'};
+ el('motorCondition').textContent=(live?'':'Dernier relevé · ')+(conditions[calculation.condition]??'');
+ el('motorRawDemand').textContent=format(calculation.demande_brute_pct,'%');
+ el('motorLimitedDemand').textContent=format(calculation.demande_limitee_pct,'%')+
+  ' · '+number(calculation.plancher_pct)+'–'+number(calculation.plafond_pct)+' % en marche';
+ el('motorApplied').textContent=format(calculation.pwm_applique_pct,'%')+' · '+format(rpm,'tr/min');
+ const fault=el('motorAutomaticFault');
+ const messages=[];
+ if(calculation.blocage)messages.push('État automatique · '+calculation.blocage);
+ if(calculation.dernier_defaut_automatique)messages.push('Dernier défaut automatique · '+calculation.dernier_defaut_automatique);
+ fault.hidden=!messages.length;
+ fault.textContent=messages.join(' / ');
 }
 el('targetForm').onsubmit=async event=>{
  event.preventDefault();
@@ -282,7 +325,7 @@ el('targetForm').onsubmit=async event=>{
 function render(m,live){
  renderRadio(m.radio,live);
  renderProbe(m.probe,live);
- renderRegulation(m.regulation,m.probe?.station,live);
+ renderRegulation(m.regulation,m.probe?.station,live,m.ventilateur_tr_min);
  const raw=m.adc_brut_12_bits;
  const conversion=m.analogique;
  rawAndConverted('panel',raw?.thermistance_panneau,conversion?.panneau_C,'°C');

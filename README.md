@@ -9,6 +9,40 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.4.40
+
+L’accueil explique le calcul de pilotage et affiche la demande thermique à 10 % par degré, la cible automatique dans la plage PWM, le PWM appliqué, le régime mesuré et le motif de blocage. Le dernier défaut automatique reste visible après l’utilisation du mode manuel, jusqu’au redémarrage.
+
+## Version 0.4.39
+
+La température et l’humidité de la sonde sans fil restent utilisables pendant 45 minutes après le dernier relevé. Pour le pilotage, passé ce délai, la centrale sélectionne la prochaine source disponible selon l’ordre configuré.
+
+## Version 0.4.38
+
+L’accueil affiche la tension estimée de la pile CR123A de la sonde sans fil. Le facteur est étalonné sur 3,04 V pour une valeur brute de 1 651, soit environ 1,84 mV par unité. L’API conserve la valeur brute pour le diagnostic.
+
+Le repère 1 est intitulé « Sonde collecteur thermique ». Lorsque le repère 3 utilise Probe, il affiche le nom de la station sous la forme « Sonde VP2 Serramoune ».
+
+## Version 0.4.37
+
+Le journal de liaison Bluetooth conserve les 24 derniers événements en RAM. Il aide à suivre les connexions, écritures, abonnements et notifications de la sonde sans fil. Dès qu’un client s’abonne aux notifications, la centrale rend le retour de mesures immédiatement disponible.
+
+## Version 0.4.36
+
+La lecture et les notifications Bluetooth transmettent exactement la longueur du message JSON.
+
+## Version 0.4.35
+
+La sonde sans fil utilise NimBLE-Arduino 2.3.9 avec une seule connexion BLE. Le démarrage reste manuel et l’API conserve la trace Bluetooth en flash. Les diagnostics Probe restent disponibles. `/api/update/status` indique aussi la RAM interne libre, le plus grand bloc interne disponible et la marge minimale de la pile de la tâche Probe.
+
+## Version 0.4.34
+
+Le diagnostic Bluetooth sauvegarde le dernier essai manuel en mémoire flash avant chaque étape d’initialisation. La trace reste consultable après une coupure d’alimentation et indique la RAM interne libre et la taille du plus grand bloc libre à chaque étape.
+
+## Version 0.4.33
+
+Sur l’accueil, le repère 3 indique également l’humidité relative de la source utilisée pour le pilotage du moteur.
+
 ## Version 0.4.32
 
 Le repère 3 indique la sonde utilisée par le moteur, avec l’identifiant de la station quand la mesure vient de Probe. Le lien « Requêtes et réponses Probe » affiche la dernière requête pour les stations, les mesures actuelles et l’historique, avec le code HTTP et jusqu’à 1 024 octets du corps reçu pour chaque réponse. Les mesures actuelles sont décodées au fil de la réception.

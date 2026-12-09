@@ -28,6 +28,7 @@ struct LocalHistoryPoint {
 
 struct LocalIndoorSensors {
     int16_t wired, wireless;
+    int16_t wiredHumidity, wirelessHumidity;
 };
 
 struct TargetChange {
@@ -129,10 +130,12 @@ static LocalHistoryPoint readLocalClimate(LocalIndoorSensors *sources = nullptr)
     const RadioReading radio = radioStatus.reading;
     portEXIT_CRITICAL(&radioLock);
     const bool freshI2c = measured && millis() - measured <= sensorStaleMs;
-    const bool freshRadio = radio.receivedMs && esp_timer_get_time() / 1000 - radio.receivedMs <= 15 * 60 * 1000;
+    const bool freshRadio = radio.receivedMs && esp_timer_get_time() / 1000 - radio.receivedMs <= radioReadingFreshMs;
     if (sources) {
         sources->wired = historyValue(freshI2c ? inside.temperature : NAN);
         sources->wireless = historyValue(freshRadio ? radio.temperature : NAN);
+        sources->wiredHumidity = historyValue(freshI2c ? inside.humidity : NAN);
+        sources->wirelessHumidity = historyValue(freshRadio ? radio.humidity : NAN);
     }
     const double insideTemperature = freshRadio && std::isfinite(radio.temperature) ? radio.temperature : freshI2c ? inside.temperature : NAN;
     const double insideHumidity = freshRadio && std::isfinite(radio.humidity) ? radio.humidity : freshI2c ? inside.humidity : NAN;

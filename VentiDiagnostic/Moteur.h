@@ -17,7 +17,7 @@ static SemaphoreHandle_t motorMutex;
 static bool motorAvailable;
 static bool stopRequested;
 static bool motorMaintenance;
-static bool automaticFault;
+static const char *automaticFault;
 static unsigned long automaticHoldUntil;
 static unsigned automaticPercent();
 static unsigned long lastContact, motorStart, rampTick, commandedPwmAt;
@@ -44,6 +44,12 @@ struct MotorEvent {
 };
 static portMUX_TYPE motorLogLock = portMUX_INITIALIZER_UNLOCKED;
 static MotorEvent motorRequestLog, motorPwmLog, motorStopLog;
+struct AutomaticMotorDiagnostic {
+    const char *blocker = "Commande indisponible";
+    const char *lastFault = nullptr;
+    unsigned appliedDuty = 0;
+};
+static AutomaticMotorDiagnostic automaticMotorDiagnostic;
 static int motorMainAdc = -1, motorRailAdc = -1, motorInput25 = -1;
 
 static void saveMotorEvent(MotorEvent &slot, MotorEvent event) {
@@ -114,7 +120,12 @@ static void stopMotor(const char *reason) {
 }
 
 static void motorFault(const char *reason) {
-    if (!motorManual) automaticFault = true;
+    if (!motorManual) {
+        automaticFault = reason;
+        portENTER_CRITICAL(&motorLogLock);
+        automaticMotorDiagnostic.lastFault = reason;
+        portEXIT_CRITICAL(&motorLogLock);
+    }
     stopMotor(reason);
 }
 
@@ -182,7 +193,7 @@ static void motorWorker(void *) {
         }
         if (xSemaphoreTake(motorMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             if (!motorManual && motorAvailable) {
-                if (!demand) automaticFault = false;
+                if (!demand) automaticFault = nullptr;
                 if (automaticHoldUntil && static_cast<int32_t>(automaticHoldUntil - now) <= 0) automaticHoldUntil = 0;
                 if (!demand || automaticHoldUntil || motorMaintenance || firmwareMaintenance || restartScheduled) {
                     if (motorBusy) stopMotor(motorMaintenance || firmwareMaintenance ? "maintenance" : "arrêt");
@@ -192,6 +203,19 @@ static void motorWorker(void *) {
                 }
             }
             if (motorBusy) stepMotor();
+            const char *blocker =
+                motorManual ? "Essai manuel en cours" :
+                !motorAvailable ? "Commande indisponible" :
+                !automaticReady ? "Validation du démarrage en attente" :
+                !demand ? "Aucune demande thermique" :
+                motorMaintenance || firmwareMaintenance || restartScheduled ? "Maintenance" :
+                automaticHoldUntil ? "Temporisation avant reprise" :
+                automaticFault ? automaticFault :
+                fanRpm.load() < 0 ? "Compte-tours indisponible" : nullptr;
+            portENTER_CRITICAL(&motorLogLock);
+            automaticMotorDiagnostic.blocker = blocker;
+            automaticMotorDiagnostic.appliedDuty = actualDuty;
+            portEXIT_CRITICAL(&motorLogLock);
             xSemaphoreGive(motorMutex);
         }
         delay(20);
