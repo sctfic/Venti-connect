@@ -22,7 +22,7 @@ struct LocalActionRejection {
 class FirmwareInput;
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.5.06"
+#define VENTI_VERSION "0.5.07"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -663,6 +663,7 @@ void setup() {
     prepareMotor();
     readRadioName();
     restoreLocalHistory();
+    loadSupplyAlerts();
     loadProbeSettings();
     restoreProbeHistory();
     loadTemperatureTarget();
@@ -713,6 +714,8 @@ void setup() {
         {"/api/probe/diagnostic", HTTP_GET, probeExchangeResponse, nullptr},
         {"/historique", HTTP_GET, [](httpd_req_t *request) { return sendLocalPage(request, "/historique", historyPage); }, nullptr},
         {"/api/historique/venti", HTTP_GET, localHistoryResponse, nullptr},
+        {"/api/alimentation/alertes", HTTP_GET, supplyAlertDetails, nullptr},
+        {"/api/alimentation/acquitter", HTTP_POST, acknowledgeSupplyAlerts, nullptr},
         {"/api/historique/probe", HTTP_GET, probeHistoryResponse, nullptr},
 #endif
         {"/moteur", HTTP_POST, controlMotor, nullptr},

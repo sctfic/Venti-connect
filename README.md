@@ -9,6 +9,10 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.5.07
+
+Les alertes de tension sous 23 V sont confirmées par trois mesures fraîches consécutives à 0, 5 et 10 secondes. Une mesure normale ou indisponible annule la confirmation. Le nombre d’alertes, la date de la dernière et le minimum daté sont sauvegardés en mémoire persistante, avec des synthèses de trois heures sur les dix derniers jours. La tension pulse en rouge pour les nouvelles alertes. Un clic ouvre une modale détaillée ; sa fermeture acquitte uniquement les alertes affichées, sans supprimer les données. La tension redevient normale et reste cliquable. Les synthèses sorties de la fenêtre de dix jours ne sont plus comptées.
+
 ## Version 0.5.06
 
 Le mode saisonnier est recalculé après chaque récupération d’un historique extérieur exploitable sur trois jours. Une récupération est lancée au démarrage, même si la précédente tentative conservée en mémoire est récente. Les récupérations réussies restent espacées d’une heure ; un échec ou un historique incomplet est réessayé après environ une minute. Le dernier mode valide est enregistré en mémoire persistante et reste actif si une récupération échoue, si l’historique devient ancien ou après un redémarrage sans réseau. Les contrôles de température et les protections du moteur restent applicables.

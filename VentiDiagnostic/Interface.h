@@ -37,6 +37,7 @@ static const char homePage[] = UI_START R"HTML(
 .hero-controls{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;padding:clamp(22px,4vw,42px) clamp(22px,4vw,42px) 0}.motor-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.hero-controls #motorModeToggle{min-width:170px;margin:0}.hero-controls #motorModeToggle span{padding:8px 10px}.mode-current{font-size:14px;color:#d8eee4}.hero-target{display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:320px}.hero-target label{flex:1 0 100%;color:#c7e1d9}.hero-target input{width:110px;margin:0;padding:10px}.hero-target button{padding:10px 14px;background:#d8f1e7;color:#113d41}.hero-target #targetMessage{flex-basis:100%;color:#c7e1d9}.house-panel{margin:0;padding:12px 20px 24px}.house-panel figcaption{color:#c7e1d9;text-align:center}.hero .motor{align-self:start;padding-top:24px;padding-bottom:24px}
 .hero-target{display:block;width:280px;max-width:100%}.hero-target label{display:flex;align-items:center;justify-content:space-between;gap:12px}.hero-target output{color:#f5fbf6;font-size:18px;font-weight:650;white-space:nowrap}.hero-target input[type=range]{appearance:auto;accent-color:#bde8cf;display:block;width:100%;min-height:38px;padding:0;border:0;margin:6px 0 0;background:transparent;cursor:pointer}.hero-target input:disabled{opacity:.45}.hero-target #targetMessage{min-height:20px;margin-top:4px}.house-panel figcaption{display:flex;justify-content:center;gap:6px 14px;flex-wrap:wrap}
 .hero .motor{min-width:0;padding:clamp(22px,4vw,42px)}.hero .mode-current{margin-bottom:12px}.hero #motorModeToggle{min-width:170px;margin:0}.hero #motorModeToggle span{padding:8px 10px}.hero-target{margin-top:22px}.hero .motor #rpm{margin:22px 0 0}.house-panel{align-self:center}.supply-low{color:#ffb29f;font-weight:700}.supply-warning{font-size:14px}.supply-warning p{margin-top:6px}
+#supplyVoltage{display:inline;padding:0;border:0;border-radius:3px;background:transparent;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:3px}#supplyVoltage.supply-unread{color:#ffada0;font-weight:700;animation:supplyPulse 1.4s ease-in-out infinite}@keyframes supplyPulse{50%{opacity:.35}}@media(prefers-reduced-motion:reduce){#supplyVoltage.supply-unread{animation:none}}#supplyDialog{width:min(720px,92vw);max-height:85vh;border:1px solid #cbd8d3;border-radius:20px;padding:24px;color:#172f34;background:white}#supplyDialog::backdrop{background:#102e36aa}#supplyDialog h2{margin:0 0 16px}#supplyDialog table{border-collapse:collapse;width:100%;font-size:13px;margin:16px 0}#supplyDialog th,#supplyDialog td{text-align:left;padding:9px 5px;border-bottom:1px solid #dbe4dd}.supply-table{overflow:auto}#supplyDialog .buttons{justify-content:flex-end}
 #forceSpeed{appearance:auto;accent-color:#116552;padding:0;border:0;margin:6px 0 0;background:transparent;min-height:44px}
 .buttons{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}.buttons button{font-size:15px}.buttons #forceStop{background:#a0392a}.buttons #forceStop:disabled{background:#eee;color:#737373}.buttons p{font-size:14px}
 .target-layout{margin-top:16px}
@@ -52,7 +53,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <section class="hero"><div class="motor"><p class="mode-current" id="activeMotorMode">Mode : en attente</p><button id="motorModeToggle" type="button" role="switch" aria-checked="true" aria-label="Pilotage automatique" disabled hidden><span>▶ <b id="switchRunLabel">Auto</b></span><span>Ⅱ Pause</span></button>
 <form id="targetForm" class="hero-target"><label for="temperatureTarget">Température de consigne<output id="targetValue" for="temperatureTarget">—</output></label>
 <input id="temperatureTarget" type="range" min="0" max="50" step="0.1" value="21" disabled aria-describedby="targetMessage"><p class="note" id="targetMessage" role="status"></p></form>
-<p id="rpm">— tr/min</p><aside id="supplyWarning" class="warning supply-warning" role="status" hidden><strong>Alerte alimentation · moins de 23 V</strong><p id="supplyWarningText"></p></aside></div><figure class="house-panel">
+<p id="rpm">— tr/min</p></div><figure class="house-panel">
 <svg class="house" viewBox="0 0 500 260" role="img" aria-label="Températures du collecteur, du flux moteur et de l’intérieur de la maison, en degrés Celsius.">
 <defs><pattern id="tiles" width="23" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-29)"><path d="M0 0H23V12H0Z" fill="none" stroke="#ffddbf" stroke-width="1.3"/></pattern>
 <path id="blade" d="M306 130C299 127 286 114 296 110Q309 104 308 114L308 128Z" fill="#c4f5da"/></defs>
@@ -72,7 +73,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <circle cx="306" cy="131" r="29" fill="#143c40" stroke="#96dcc9" stroke-width="2.5"/>
 <g id="blades"><use href="#blade"/><use href="#blade" transform="rotate(90 306 131)"/><use href="#blade" transform="rotate(180 306 131)"/><use href="#blade" transform="rotate(270 306 131)"/></g><circle cx="306" cy="131" r="5" fill="#9de6c3"/>
 <circle cx="219" cy="97" r="23" fill="#f6d1af"/><circle cx="355" cy="94" r="23" fill="#a1dfd0"/><circle cx="326" cy="199" r="23" fill="#cae4fb"/>
-<g text-anchor="middle" dominant-baseline="central" fill="#193f43" font-size="12" font-weight="700"><text id="houseRoof" x="219" y="97">—</text><text id="houseAir" x="355" y="94">—</text><text id="houseInside" x="326" y="199">—</text></g></svg><figcaption class="note"><span>Alimentation · <span id="supplyVoltage">—</span><span id="supplyLowNote" hidden> · tension basse</span></span><span id="fresh" role="status">Lecture des mesures…</span></figcaption></figure></section>
+<g text-anchor="middle" dominant-baseline="central" fill="#193f43" font-size="12" font-weight="700"><text id="houseRoof" x="219" y="97">—</text><text id="houseAir" x="355" y="94">—</text><text id="houseInside" x="326" y="199">—</text></g></svg><figcaption class="note"><span>Alimentation · <button id="supplyVoltage" type="button" aria-haspopup="dialog" aria-controls="supplyDialog">—</button></span><span id="fresh" role="status">Lecture des mesures…</span><span id="supplyAckMessage" role="status"></span></figcaption></figure></section>
 <section class="cards">
 <article class="box"><h2><span class="point roof">1</span>Sonde collecteur thermique</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Thermistance du collecteur</p></article>
 <article class="box"><h2><span class="point inlet">2</span>Sonde de flux moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
@@ -138,6 +139,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <div class="buttons"><a href="/api/debug/bluetooth">Diagnostic Bluetooth</a><a href="/api/debug/bluetooth/liaison">Journal des échanges</a>
 <button id="radioRetry" type="button" hidden>Démarrer le Bluetooth</button><p class="note" id="radioRetryMessage" role="status"></p></div></details>
 <footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p></footer>
+<dialog id="supplyDialog" aria-labelledby="supplyDialogTitle"><h2 id="supplyDialogTitle">Alertes d’alimentation · 10 derniers jours</h2><p id="supplySummary" role="status"></p><p class="note">Chaque alerte confirme trois mesures consécutives sous 23 V sur 10 secondes. Les détails sont regroupés par périodes de 3 heures et conservés après redémarrage.</p><div class="supply-table"><table><thead><tr><th>Début de période</th><th>Alertes</th><th>Minimum</th><th>Date du minimum</th><th>Dernière alerte</th></tr></thead><tbody id="supplyRows"></tbody></table></div><div class="buttons"><button id="supplyClose" type="button">Fermer</button></div></dialog>
 <noscript>Active JavaScript pour afficher les mesures ou ouvre la page Mesures JSON.</noscript>
 </main><script>
 const el=id=>document.getElementById(id), fmt=n=>Number.isFinite(n)?n.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:1}):'—';
@@ -470,16 +472,47 @@ async function saveTarget(){
  }finally{targetSaveBusy=false;refresh()}
 }
 el('targetForm').onsubmit=event=>{event.preventDefault();saveTarget()};
+let lastSupplyHistory=null,supplySeen=0,supplyDisplayed=0,supplyDialogLoading=false;
+const supplyDialog=el('supplyDialog');
+const supplyDate=stamp=>stamp>0?new Date(stamp*1000).toLocaleString('fr-FR'):'—';
 function renderSupplyWarning(history){
- const warning=el('supplyWarning');
- warning.hidden=!(history?.releves_sous_seuil>0&&Number.isFinite(history.minimum_V));
- if(warning.hidden)return;
- const date=new Intl.DateTimeFormat('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
- const when=stamp=>stamp>0?date.format(stamp*1000):'date indisponible';
- el('supplyWarningText').textContent='Minimum '+fmt(history.minimum_V)+' V le '+when(history.minimum_utc)+
-  '. Dernier relevé faible : '+when(history.derniere_baisse_utc)+'. '+history.releves_sous_seuil.toLocaleString('fr-FR')+
-  ' relevés sous 23 V. Suivi depuis le '+when(history.depuis_utc)+'.';
+ lastSupplyHistory=history;
+ const unread=history?.releves_sous_seuil>0&&history.derniere_baisse_utc>Math.max(history.acquitte_utc||0,supplySeen);
+ el('supplyVoltage').classList.toggle('supply-unread',Boolean(unread));
+ el('supplyVoltage').setAttribute('aria-label',(unread?'Nouvelle alerte. ':'')+'Consulter les alertes d’alimentation');
 }
+el('supplyVoltage').onclick=async()=>{
+ if(supplyDialogLoading)return;
+ supplyDialogLoading=true;supplyDisplayed=0;el('supplyRows').replaceChildren();el('supplySummary').textContent='Chargement…';
+ supplyDialog.showModal();
+ try{
+  const response=await fetch('/api/alimentation/alertes',{cache:'no-store',signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw Error();
+  const data=await response.json(),summary=data.resume;
+  if(!supplyDialog.open)return;
+  supplyDisplayed=summary.derniere_baisse_utc||0;
+  el('supplySummary').textContent=summary.releves_sous_seuil>0?summary.releves_sous_seuil+' alertes confirmées. Minimum '+fmt(summary.minimum_V)+' V le '+supplyDate(summary.minimum_utc)+'. Dernière alerte : '+supplyDate(summary.derniere_baisse_utc)+'.':'Aucune alerte confirmée sur les 10 derniers jours.';
+  if(summary.erreur_persistance)el('supplySummary').textContent+=' Échec de sauvegarde : certaines alertes pourraient être perdues au redémarrage.';
+  for(const entry of data.heures.sort((a,b)=>b.heure_utc-a.heure_utc)){
+   const row=document.createElement('tr');
+   for(const value of [supplyDate(entry.heure_utc),entry.nombre,fmt(entry.minimum_V)+' V',supplyDate(entry.minimum_utc),supplyDate(entry.derniere_utc)]){
+    const cell=document.createElement('td');cell.textContent=value;row.append(cell);
+   }
+   el('supplyRows').append(row);
+  }
+ }catch{el('supplySummary').textContent='Impossible de charger les alertes.'}
+ finally{supplyDialogLoading=false}
+};
+el('supplyClose').onclick=()=>supplyDialog.close();
+supplyDialog.addEventListener('click',event=>{const r=supplyDialog.getBoundingClientRect();if(event.target===supplyDialog&&(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom))supplyDialog.close()});
+supplyDialog.addEventListener('close',async()=>{
+ const seen=supplyDisplayed;if(!seen)return;
+ try{
+  const response=await fetch('/api/alimentation/acquitter',{method:'POST',headers:{'X-Venti-Alert':String(seen)},signal:AbortSignal.timeout(6000)});
+  if(!response.ok)throw Error();
+  supplySeen=Math.max(supplySeen,seen);renderSupplyWarning(lastSupplyHistory);el('supplyAckMessage').textContent='';
+ }catch{el('supplyAckMessage').textContent='Consultation non enregistrée. Réessaie en ouvrant les alertes.'}
+});
 function render(m,live,snapshotRevision=targetSavedRevision){
  renderRadio(m.radio,live);
  renderProbe(m.probe,live);
@@ -488,9 +521,6 @@ function render(m,live,snapshotRevision=targetSavedRevision){
  const conversion=m.analogique;
  const supply=conversion?.alimentation_V;
  el('supplyVoltage').textContent=Number.isFinite(supply)?supply.toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' V':'—';
- const lowSupply=Number.isFinite(supply)&&supply<23;
- el('supplyVoltage').classList.toggle('supply-low',lowSupply);
- el('supplyLowNote').hidden=!lowSupply;
  renderSupplyWarning(m.alimentation_historique);
  const n=m.ventilateur_tr_min, valid=Number.isFinite(n);
  const nominal=m.ventilateur_nominal_tr_min;
@@ -1183,7 +1213,7 @@ async function refresh(){
    const when=stamp=>stamp>0?new Date(stamp*1000).toLocaleString('fr-FR'):'date indisponible';
    warning.textContent='Alerte alimentation : minimum '+number.format(supply.minimum_V)+' V le '+when(supply.minimum_utc)+
     '. Dernier relevé sous 23 V : '+when(supply.derniere_baisse_utc)+'. '+supply.releves_sous_seuil.toLocaleString('fr-FR')+
-    ' relevés faibles depuis le '+when(supply.depuis_utc)+'.';
+    ' alertes confirmées sur les 10 derniers jours.';
   }
   currentTarget=venti.value.consigne??null;
   targetChanges=(venti.value.consignes??[]).sort((a,b)=>a[0]-b[0]);
