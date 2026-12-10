@@ -25,6 +25,7 @@ struct ProbeReading {
     double irradiance = NAN;
     double dailyRain = NAN;
     uint64_t receivedMs = 0;
+    char station[sizeof(ProbeSettings::station)]{};
 };
 
 static constexpr unsigned probeHourSeconds = 3600;
@@ -885,7 +886,10 @@ static TickType_t pollProbe(char *station, unsigned &generation, int64_t &nextSe
             const auto *result = decodeProbeWeather(json, station, reading, observation);
             if (fault == nullptr || !strcmp(fault, "reponse")) fault = result;
         }
-        if (!fault) reading.receivedMs = esp_timer_get_time() / 1000;
+        if (!fault) {
+            reading.receivedMs = esp_timer_get_time() / 1000;
+            strcpy(reading.station, station);
+        }
     }
     portENTER_CRITICAL(&probeLock);
     if (revision == probeState.generation) {
@@ -1137,7 +1141,10 @@ static RegulationStatus regulationStatus() {
     return {target, latest, count, days, decision, mode};
 }
 
-static constexpr unsigned motorRpmPerDegree = fanRatedRpm * 5U / 100U;
+static constexpr unsigned motorRpmPerDegree(SeasonalMode mode) {
+    return mode == SeasonalMode::Heating ? fanRatedRpm * 5U / 100U :
+           mode == SeasonalMode::Cooling ? fanRatedRpm * 15U / 100U : 0;
+}
 
 static constexpr int motorDelta(SeasonalMode mode, int reference, int panel) {
     return mode == SeasonalMode::Heating ? panel - reference : reference - panel;
@@ -1153,15 +1160,18 @@ static constexpr unsigned thermalDemand(SeasonalMode mode, int target, int insid
            insideAllowsMotor(mode, target, inside) && motorDelta(mode, inside, panel) > 0 &&
            motorDelta(mode, target, panel) > 0 ? unsigned(motorDelta(mode, target, panel)) : 0;
 }
-static constexpr unsigned idealMotorRpm(unsigned delta) {
-    return (delta * motorRpmPerDegree + 50U) / 100U;
+static constexpr unsigned idealMotorRpm(SeasonalMode mode, unsigned delta) {
+    return (delta * motorRpmPerDegree(mode) + 50U) / 100U;
 }
-static constexpr unsigned limitedMotorRpm(unsigned delta) {
-    return !delta ? 0 : idealMotorRpm(delta) < minRunningRpm ? minRunningRpm
-                      : idealMotorRpm(delta) > fanRatedRpm ? fanRatedRpm : idealMotorRpm(delta);
+static constexpr unsigned limitedMotorRpm(SeasonalMode mode, unsigned delta) {
+    return !delta || !motorRpmPerDegree(mode) ? 0 : idealMotorRpm(mode, delta) < minRunningRpm ? minRunningRpm
+                      : idealMotorRpm(mode, delta) > fanRatedRpm ? fanRatedRpm : idealMotorRpm(mode, delta);
 }
-static_assert(limitedMotorRpm(0) == 0 && limitedMotorRpm(1) == 100 && limitedMotorRpm(100) == 250 &&
-              limitedMotorRpm(2000) == 5000 && limitedMotorRpm(3500) == 5000, "Thermal RPM limits");
+static_assert(limitedMotorRpm(SeasonalMode::Heating, 0) == 0 && limitedMotorRpm(SeasonalMode::Heating, 1) == 100 &&
+              limitedMotorRpm(SeasonalMode::Heating, 100) == 250 && limitedMotorRpm(SeasonalMode::Heating, 2000) == 5000 &&
+              limitedMotorRpm(SeasonalMode::Cooling, 100) == 750 && limitedMotorRpm(SeasonalMode::Cooling, 200) == 1500 &&
+              limitedMotorRpm(SeasonalMode::Cooling, 666) == 4995 && limitedMotorRpm(SeasonalMode::Cooling, 667) == 5000 &&
+              limitedMotorRpm(SeasonalMode::Balanced, 100) == 0, "Seasonal RPM limits");
 static_assert(thermalDemand(SeasonalMode::Heating, 2100, 2299, 2500) == 400 &&
               thermalDemand(SeasonalMode::Heating, 2100, 2300, 2500) == 0 &&
               thermalDemand(SeasonalMode::Heating, 2100, 2200, 2150) == 0 &&
@@ -1174,13 +1184,16 @@ struct SelectedIndoorTemperature {
     const char *source;
     int16_t value;
     int16_t humidity;
+    char station[sizeof(ProbeSettings::station)];
 };
 
 static SelectedIndoorTemperature selectMotorIndoor(const LocalIndoorSensors &local, uint8_t order) {
+    char station[sizeof(ProbeSettings::station)];
     portENTER_CRITICAL(&probeLock);
     const auto probe = probeState.reading.insideTemperature;
     const auto probeHumidity = probeState.reading.insideHumidity;
     const auto received = probeState.reading.receivedMs;
+    memcpy(station, probeState.reading.station, sizeof(station));
     portEXIT_CRITICAL(&probeLock);
     const uint64_t now = esp_timer_get_time() / 1000;
     const bool freshProbe = received && now - received <= probeIndoorFreshMs;
@@ -1190,7 +1203,8 @@ static SelectedIndoorTemperature selectMotorIndoor(const LocalIndoorSensors &loc
         {"probe", historyValue(freshProbe ? probe : NAN), historyValue(freshProbe ? probeHumidity : NAN)},
     };
     for (const auto source : motorIndoorOrders[order]) {
-        const auto candidate = candidates[uint8_t(source)];
+        auto candidate = candidates[uint8_t(source)];
+        if (source == MotorIndoorSource::Probe) memcpy(candidate.station, station, sizeof(station));
         if (candidate.value != noHistoryValue) return candidate;
     }
     return {"aucune", noHistoryValue, noHistoryValue};
@@ -1203,7 +1217,7 @@ static unsigned automaticRpm() {
     const auto climate = readLocalClimate(&sensors);
     const auto indoor = selectMotorIndoor(sensors, motorIndoorPriority.load());
     const unsigned delta = thermalDemand(status.mode, status.target, indoor.value, climate.panel);
-    return limitedMotorRpm(delta);
+    return limitedMotorRpm(status.mode, delta);
 }
 
 static void formatRegulation(char *buffer, size_t capacity) {
@@ -1251,11 +1265,13 @@ static void formatRegulation(char *buffer, size_t capacity) {
              "\"calcul_moteur\":{\"collecteur_C\":%s,\"seuil_interieur_C\":%s,\"delta_C\":%s,\"delta_consigne_C\":%s,"
              "\"condition\":\"%s\",\"demande_brute_tr_min\":%u,\"demande_limitee_tr_min\":%u,"
              "\"plancher_tr_min\":%u,\"plafond_tr_min\":%u,\"pente_tr_min_par_C\":%u,\"pwm_applique_pct\":%u,"
+             "\"pente_chauffage_tr_min_par_C\":%u,\"pente_rafraichissement_tr_min_par_C\":%u,"
              "\"blocage\":\"%s\",\"dernier_defaut_automatique\":\"%s\"}}",
              setpoint, mean, modeName(status.mode), status.count, status.days, evaluated, usedTarget, usedMean,
              unsigned(order), indoor.source, indoorValue, indoorHumidity,
-             collector, limit, delta, deltaTarget, condition, idealMotorRpm(demand), limitedMotorRpm(demand),
-             minRunningRpm, fanRatedRpm, motorRpmPerDegree, (motor.appliedDuty * 100U + maxMotorDuty / 2) / maxMotorDuty,
+             collector, limit, delta, deltaTarget, condition, idealMotorRpm(mode, demand), limitedMotorRpm(mode, demand),
+             minRunningRpm, fanRatedRpm, motorRpmPerDegree(mode), (motor.appliedDuty * 100U + maxMotorDuty / 2) / maxMotorDuty,
+             motorRpmPerDegree(SeasonalMode::Heating), motorRpmPerDegree(SeasonalMode::Cooling),
              motor.blocker ? motor.blocker : "", motor.lastFault ? motor.lastFault : "");
 }
 

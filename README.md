@@ -9,9 +9,23 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.5.03
+
+La pente automatique est de 5 % du régime nominal par °C en chauffage (250 tr/min par °C) et de 15 % en rafraîchissement (750 tr/min par °C). Le simulateur reprend la pente du mode choisi et propose un curseur de température intérieure par pas de 0,5 °C.
+
+L’accueil affiche les températures au dixième dans les cercles de la maison, un interrupteur Auto/Pause et la section « Forcer la vitesse ». Le titre « Ventilation de la maison », le texte d’arrêt et la mention de pilotage moteur sont retirés. Le mode saisonnier est replié à l’ouverture, avec un accès direct à l’historique.
+
+Dans le JSON simplifié, `interieur.source` vaut `sonde sans fil`, `sonde filaire`, `probe:<identifiant de station>` ou `aucune`. La station est celle du relevé sélectionné pour la température intérieure.
+
+## Version 0.5.02
+
+L’historique permet de sélectionner une plage en glissant sur le graphique pour zoomer, jusqu’à une durée minimale d’une heure. Un double-clic ou le bouton « Vue complète » rétablit la vue de −72 h à +24 h. Le zoom est conservé pendant les actualisations des relevés.
+
 ## Version 0.5.01
 
-Passage de la version du firmware à 0.5.01.
+La vitesse cible automatique varie de 15 % du régime nominal par degré d’écart utile à la consigne, soit 750 tr/min par °C, en chauffage comme en rafraîchissement. Elle reste limitée à 5 000 tr/min. La simulation propose les conditions actuelles ou un aperçu en chauffage et en rafraîchissement, avec une température intérieure réglable (25 °C par défaut en rafraîchissement).
+
+Le curseur de vitesse forcée suit le régime mesuré jusqu’à ce qu’une vitesse soit choisie ; le bouton de forçage ne s’active qu’après cette sélection. La section Météo Probe conserve le délai depuis la dernière mesure, regroupe le nom DNS et la station sur une ligne et place les liens de diagnostic en bas à droite. La zone de la sonde sans fil est repliée en bas de page.
 
 ## Version 0.4.41
 
@@ -230,6 +244,10 @@ Cette version de diagnostic maintient la ventilation à l’arrêt. Elle affiche
 Le logiciel attend une confirmation manuelle du premier démarrage si un essai est armé. Ouvrir `/firmware` avec la clé OTA locale dans les 120 secondes et vérifier ensuite l’état sur `/partitions`. La récupération dépend du chargeur et des images encore disponibles. Une deuxième mise à jour peut écraser l’ancienne application dès le début du transfert. Prévoir une voie de récupération matérielle avant tout essai.
 
 ## Compilation locale
+
+L’opération **deploy** comprend la compilation, la mise à jour du Venti’Connect avec contrôle du redémarrage, puis le commit et le push. Après une compilation réussie, exécuter ces étapes sans nouvelle demande de confirmation. Le script `VentiDiagnostic/Installer.ps1 -Version x.y.zz -Application VentiConnect-x.y.zz/VentiDiagnostic-x.y.zz.esp32.bin` installe l’image sur la centrale et vérifie la version et les API après redémarrage.
+
+Avant chaque compilation, incrémenter le numéro `VENTI_VERSION` dans `VentiDiagnostic/VentiDiagnostic.ino` et utiliser ce même numéro pour le dossier `VentiConnect-x.y.zz`, le fichier compilé et le paquet chiffré.
 
 1. Installer Arduino CLI et le cœur Arduino ESP32 2.0.17. Le script PowerShell attend l’exécutable dans `.venti-build/cli/arduino-cli.exe` et les plateformes dans `.venti-build/data`.
 2. Créer `VentiDiagnostic/Reseau.local.txt` avec deux lignes, le SSID puis la clé Wi-Fi. La connexion utilise DHCP.

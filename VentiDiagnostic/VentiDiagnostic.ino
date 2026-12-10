@@ -22,7 +22,7 @@ struct LocalActionRejection {
 class FirmwareInput;
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.5.01"
+#define VENTI_VERSION "0.5.03"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -499,11 +499,15 @@ static esp_err_t measures(httpd_req_t *request) {
     const auto adc = dashboardAnalog();
     char supplyV[16];
     formatAnalogNumber(supplyV, sizeof(supplyV), mainSupplyVoltage(adc.supply, adc.supplyMv));
-    char json[340];
+    char source[96];
+    if (!strcmp(indoor.source, "probe")) snprintf(source, sizeof(source), "probe:%s", indoor.station);
+    else snprintf(source, sizeof(source), "%s", !strcmp(indoor.source, "wireless") ? "sonde sans fil" :
+                  !strcmp(indoor.source, "filaire") ? "sonde filaire" : "aucune");
+    char json[440];
     snprintf(json, sizeof(json), "{\"interieur\":{\"source\":\"%s\",\"temperature_C\":%s,\"humidite_pct\":%s},"
              "\"exterieur\":{\"temperature_C\":%s,\"humidite_pct\":%s},\"thermistance\":{\"temperature_C\":%s},"
              "\"ventilateur_tr_min\":%s,\"alimentation_V\":%s,\"mode\":\"%s\"}",
-             indoor.source, inside, humidityInside, outside, humidityOutside, panel, rpm, supplyV,
+             source, inside, humidityInside, outside, humidityOutside, panel, rpm, supplyV,
              modeName(regulationStatus().mode));
     return httpd_resp_sendstr(request, json);
 #else
@@ -520,7 +524,7 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     const bool dashboard = httpd_req_get_url_query_str(request, query, sizeof(query)) == ESP_OK &&
                            strcmp(query, "vue=accueil") == 0;
     // Both views are served by the same HTTP task. The complete diagnostic streams in sections.
-    static char json[3000];
+    static char json[3500];
     char inside[96], intake[96];
     portENTER_CRITICAL(&sampleLock);
     const unsigned long measured = lastSampleTime;
@@ -591,7 +595,7 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     if (length < 0 || size_t(length) >= sizeof(json))
         return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
     if (dashboard) {
-        char radio[520], probe[720], regulation[896];
+        char radio[520], probe[720], regulation[1152];
         formatRadioStatus(radio, sizeof(radio));
         formatProbeStatus(probe, sizeof(probe));
         formatRegulation(regulation, sizeof(regulation));

@@ -28,20 +28,26 @@ static const char homePage[] = UI_START R"HTML(
 #blades{transform-origin:306px 131px}.spin{animation:turn var(--fan-turn,2s) linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.spin{animation:none}}@media(max-width:730px){.cards,.hero{grid-template-columns:1fr}.motor{padding-bottom:0}.house{max-width:430px;margin:auto}.cards .box{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:8px}.num{grid-area:1/2/3/3;margin:0}.cards h2{font-size:16px}.line{margin-bottom:14px;gap:0}nav{gap:12px}}
 .details{margin-top:15px}.details h2{font-size:19px}
-#motorModeToggle{margin-top:4px;background:#d8f1e7;color:#113d41}#motorModeToggle:disabled{opacity:.55}
+.radio-summary{cursor:pointer}.radio-summary .radio-title{font-size:19px;font-weight:600}.radio-summary small{margin-left:12px}.radio-summary:focus-visible{outline:3px solid #df833d;outline-offset:3px}
+.season-history{float:right;font-size:14px;font-weight:600;margin-left:12px}.season-summary{min-height:28px}.season-summary::after{content:'';display:block;clear:both}
+.probe-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}.probe-fields select{display:block;width:100%;margin:6px 0 18px;padding:12px;border:1px solid #b4c8bf;border-radius:9px;font:inherit;color:inherit;background:white}.probe-actions{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}.probe-links{margin-left:auto;text-align:right}.probe-fields select:focus-visible{outline:3px solid #df833d;outline-offset:3px}
+@media(max-width:480px){.probe-fields{grid-template-columns:minmax(0,1fr);gap:0}}
+#motorModeToggle{position:relative;display:inline-grid;grid-template-columns:1fr 1fr;gap:0;min-width:210px;padding:4px;margin-top:12px;border:1px solid #6c9996;border-radius:30px;background:#0b3035;color:#c7e1d9;font-size:14px}#motorModeToggle[hidden]{display:none}#motorModeToggle::before{content:'';position:absolute;inset:4px auto 4px 4px;width:calc(50% - 4px);border-radius:24px;background:#d8f1e7;transition:transform .18s ease}#motorModeToggle[aria-checked=false]::before{transform:translateX(100%)}#motorModeToggle span{position:relative;z-index:1;padding:8px 14px}#motorModeToggle[aria-checked=true] span:first-child,#motorModeToggle[aria-checked=false] span:last-child{color:#113d41}#motorModeToggle:disabled{opacity:.55}.fresh-line{display:flex;justify-content:flex-end;margin:12px 0}
 #forceSpeed{appearance:auto;accent-color:#116552;padding:0;border:0;margin:6px 0 0;background:transparent;min-height:44px}
 .buttons{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}.buttons button{font-size:15px}.buttons #forceStop{background:#a0392a}.buttons #forceStop:disabled{background:#eee;color:#737373}.buttons p{font-size:14px}
 .target-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.8fr);gap:20px;align-items:start;margin-top:16px}
 .simulation{margin:0;min-width:0}.simulation figcaption{font-weight:600}.simulation canvas:not([hidden]){display:block;width:100%;height:220px}
+.simulation-controls{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.simulation-controls label{flex:1;min-width:150px}.simulation-controls select{display:block;width:100%;padding:12px;margin-top:6px;border:1px solid #b4c8bf;border-radius:9px;font:inherit;background:white;color:inherit}.simulation-controls input{margin-bottom:0}.simulation-controls :focus-visible{outline:3px solid #df833d;outline-offset:3px}
+.simulation-controls input[type=range]{appearance:auto;accent-color:#116552;padding:0;border:0;min-height:44px;background:transparent}.simulation-controls output{display:block;font-size:16px;font-weight:600;margin-top:6px}
 @media(max-width:640px){.target-layout{grid-template-columns:1fr}}
 dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18px;margin-bottom:0}dt{font-size:14px;color:#516562}dd{margin:3px 0;font-size:20px;font-weight:600}dd small{display:block;font-weight:400}
 </style>
 <main><header><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#116552"/><path d="M7 17h16a4 4 0 10-4-4M11 22h12a4 4 0 11-4 4M9 12h4" fill="none" stroke="#e4f8ce" stroke-width="2.2" stroke-linecap="round"/></svg>Venti’Connect</div>
 <nav><a href="/update">Mise à jour et récupération</a><a href="/reboot">Redémarrer</a></nav></header>
 
-<div class="line"><h1>Ventilation de la maison</h1><div id="fresh" role="status">Lecture des mesures…</div></div>
-<section class="hero"><div class="motor"><p class="caps" id="activeMotorMode">Mode en attente</p><h2 id="motion">En attente</h2><p id="rpm">— tr/min</p><p class="note">Alimentation · <span id="supplyVoltage">—</span></p><button id="motorModeToggle" type="button" disabled hidden>Pause</button></div>
-<svg class="house" viewBox="0 0 500 260" role="img" aria-label="Coupe de la maison. 1 sous les tuiles, 2 au moteur, 3 à l’intérieur.">
+<div class="fresh-line"><div id="fresh" role="status">Lecture des mesures…</div></div>
+<section class="hero"><div class="motor"><p class="caps" id="activeMotorMode">Mode en attente</p><p id="rpm">— tr/min</p><p class="note">Alimentation · <span id="supplyVoltage">—</span></p><button id="motorModeToggle" type="button" role="switch" aria-checked="true" aria-label="Pilotage automatique" disabled hidden><span>▶ <b id="switchRunLabel">Auto</b></span><span>Ⅱ Pause</span></button></div>
+<svg class="house" viewBox="0 0 500 260" role="img" aria-label="Températures du collecteur, du flux moteur et de l’intérieur de la maison, en degrés Celsius.">
 <defs><pattern id="tiles" width="23" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-29)"><path d="M0 0H23V12H0Z" fill="none" stroke="#ffddbf" stroke-width="1.3"/></pattern>
 <path id="blade" d="M306 130C299 127 286 114 296 110Q309 104 308 114L308 128Z" fill="#c4f5da"/></defs>
 <path d="M24 233H478" stroke="#578082" stroke-width="1.5"/>
@@ -59,42 +65,35 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <path d="M118 188h42v29h-42zM139 188v29M118 202h42M255 218v-17a5 5 0 015-5h28a5 5 0 015 5v17M247 221h54v-12h-54z" fill="none" stroke="#87b1ad" stroke-width="2"/>
 <circle cx="306" cy="131" r="29" fill="#143c40" stroke="#96dcc9" stroke-width="2.5"/>
 <g id="blades"><use href="#blade"/><use href="#blade" transform="rotate(90 306 131)"/><use href="#blade" transform="rotate(180 306 131)"/><use href="#blade" transform="rotate(270 306 131)"/></g><circle cx="306" cy="131" r="5" fill="#9de6c3"/>
-<circle cx="219" cy="97" r="14" fill="#f6d1af"/><circle cx="331" cy="106" r="14" fill="#a1dfd0"/><circle cx="326" cy="199" r="14" fill="#cae4fb"/>
-<g text-anchor="middle" fill="#193f43" font-size="15" font-weight="700"><text x="219" y="102">1</text><text x="331" y="111">2</text><text x="326" y="204">3</text></g></svg></section>
+<circle cx="219" cy="97" r="23" fill="#f6d1af"/><circle cx="355" cy="94" r="23" fill="#a1dfd0"/><circle cx="326" cy="199" r="23" fill="#cae4fb"/>
+<g text-anchor="middle" dominant-baseline="central" fill="#193f43" font-size="12" font-weight="700"><text id="houseRoof" x="219" y="97">—</text><text id="houseAir" x="355" y="94">—</text><text id="houseInside" x="326" y="199">—</text></g></svg></section>
 <section class="cards">
 <article class="box"><h2><span class="point roof">1</span>Sonde collecteur thermique</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Thermistance du collecteur</p></article>
 <article class="box"><h2><span class="point inlet">2</span>Sonde de flux moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
 <article class="box"><h2><span class="point inside">3</span><span id="homeSource">Température intérieure</span></h2><p class="num"><b id="home">—</b> <span>°C</span></p><p id="homeHumidity" hidden></p><p class="note" id="homeNote">En attente du premier relevé</p></article>
 </section>
 <section class="box details" id="motorForcePanel" hidden>
-<div class="line"><h2>Vitesse forcée</h2><small id="forceStatus" hidden></small></div>
+<div class="line"><h2>Forcer la vitesse</h2><small id="forceStatus" hidden></small></div>
 <form id="forceForm">
-<label for="forceSpeed">Vitesse cible · <output id="forceValue" for="forceSpeed">30 %</output></label>
-<input id="forceSpeed" type="range" min="0" max="100" value="30" step="1" aria-describedby="forceHint">
+<label for="forceSpeed">Vitesse cible · <output id="forceValue" for="forceSpeed">—</output></label>
+<input id="forceSpeed" type="range" min="0" max="100" value="0" step="1" disabled aria-describedby="forceHint">
 <p class="note" id="forceHint">Le forçage se termine au prochain arrêt calculé qui suit une demande de ventilation.</p>
 <div class="buttons"><button id="forceSubmit" type="submit" disabled>Forcer la vitesse</button>
 <button id="forceStop" type="button" disabled hidden>Stop</button><p class="note" id="motorControlMessage" role="status"></p></div>
 </form></section>
-<section class="box details" id="radioPanel" hidden><div class="line"><h2>Sonde intérieure sans fil</h2><small id="radioStatus" role="status">Bluetooth à l’arrêt</small></div>
-<dl><div><dt>Température</dt><dd id="radioTemperature">—</dd></div><div><dt>Humidité</dt><dd id="radioHumidity">—</dd></div>
-<div><dt>Tension de la pile</dt><dd id="radioBattery">—</dd></div><div><dt>Dernière mesure</dt><dd id="radioAge">—</dd></div>
-<div><dt>Trames valides</dt><dd id="radioFrames">—</dd></div></dl>
-<div class="buttons"><a href="/api/debug/bluetooth">Diagnostic Bluetooth</a><a href="/api/debug/bluetooth/liaison">Journal des échanges</a>
-<button id="radioRetry" type="button" hidden>Démarrer le Bluetooth</button><p class="note" id="radioRetryMessage" role="status"></p></div></section>
 <section class="box details" id="probePanel" hidden><div class="line"><h2>Météo Probe</h2><small id="probeStatus" role="status">En attente…</small></div>
-<dl><div><dt>Température extérieure</dt><dd id="probeTemperature">—</dd></div><div><dt>Humidité extérieure</dt><dd id="probeHumidity">—</dd></div>
-<div><dt>Dernière mesure</dt><dd id="probeAge">—</dd></div></dl>
-<p class="note"><a href="/api/probe/diagnostic">Requêtes et réponses Probe</a> · <a href="/api/probe/series">Suivi des séries Probe</a></p>
+<p class="note">Dernière mesure · <span id="probeAge">—</span></p>
 <form id="probeForm" class="details">
-<label for="probeHost">Nom DNS du serveur Probe</label><input id="probeHost" maxlength="95" placeholder="probe.lan" autocomplete="off" spellcheck="false">
-<label for="probeStation">Station Probe</label><select id="probeStation" style="display:block;width:100%;margin:6px 0 8px;padding:10px;font:inherit"><option value="">Automatique si une seule station</option></select>
+<div class="probe-fields"><div><label for="probeHost">Nom DNS du serveur Probe</label><input id="probeHost" maxlength="95" placeholder="probe.lan" autocomplete="off" spellcheck="false"></div>
+<div><label for="probeStation">Station météo</label><select id="probeStation"><option value="">Automatique si une seule station</option></select></div></div>
 <div id="probeManualField" hidden><label for="probeManualStation">Identifiant de station</label>
 <input id="probeManualStation" maxlength="63" autocomplete="off" spellcheck="false"></div>
 <p class="note" id="probeStationsStatus" role="status"></p>
-<div class="buttons"><button id="probeSave" type="submit">Enregistrer</button><p class="note" id="probeMessage" role="status"></p></div>
+<div class="probe-actions"><div class="buttons"><button id="probeSave" type="submit">Enregistrer</button><p class="note" id="probeMessage" role="status"></p></div>
+<p class="note probe-links"><a href="/api/probe/diagnostic">Requêtes et réponses Probe</a> · <a href="/api/probe/series">Suivi des séries Probe</a></p></div>
 </form></section>
-<section class="box details" id="regulationPanel" hidden>
-<div class="line"><h2>Mode saisonnier</h2><a href="/historique">Historique et prévisions</a></div>
+<details class="box details" id="regulationPanel" hidden>
+<summary class="radio-summary season-summary"><span class="radio-title">Mode saisonnier</span><a class="season-history" href="/historique">Historique et prévisions</a></summary>
 <dl><div><dt>Mode calculé</dt><dd id="seasonMode">—</dd></div>
 <div><dt id="seasonMeanLabel">Moyenne extérieure sur 72 h</dt><dd id="seasonMean">—</dd></div></dl>
 <p class="note">Calcul à 19 h. Chauffage si la moyenne est à plus de 0,6 °C sous la consigne, rafraîchissement si elle est à plus de 0,6 °C au-dessus. Entre les deux, le ventilateur reste au repos.</p>
@@ -103,7 +102,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <p id="motorEquation">—</p>
 <p class="note" id="motorCondition">—</p>
 <dl>
-<div><dt>Demande théorique à 250 tr/min par °C</dt><dd id="motorRawDemand">—</dd></div>
+<div><dt id="motorDemandLabel">Demande théorique</dt><dd id="motorRawDemand">—</dd></div>
 <div><dt>Cible automatique après limites</dt><dd id="motorLimitedDemand">—</dd></div>
 <div><dt>PWM appliqué et régime mesuré</dt><dd id="motorApplied">—</dd></div>
 </dl>
@@ -121,8 +120,19 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <div class="target-layout"><form id="targetForm"><label for="temperatureTarget">Température intérieure souhaitée (°C)</label>
 <input id="temperatureTarget" type="number" min="0" max="50" step="0.1" required style="max-width:210px">
 <div class="buttons"><button id="targetSave" type="submit">Enregistrer</button><p class="note" id="targetMessage" role="status"></p></div></form>
-<figure class="simulation"><figcaption>Simulation de la vitesse</figcaption><p class="note" id="simulationNote"></p>
-<canvas id="speedSimulation" role="img" aria-label="Vitesse cible selon la température du collecteur solaire"></canvas></figure></div></section>
+<figure class="simulation"><figcaption>Simulation de la vitesse</figcaption>
+<div class="simulation-controls"><label for="simulationMode">Mode à simuler<select id="simulationMode">
+<option value="actuel">Conditions actuelles</option><option value="chauffage">Chauffage</option><option value="rafraichissement">Rafraîchissement</option>
+</select></label><label for="simulationInside">Température intérieure simulée<output id="simulationInsideValue" for="simulationInside">—</output><input id="simulationInside" type="range" min="0" max="50" step="0.5" value="20" disabled></label></div>
+<p class="note">L’aperçu utilise la consigne saisie. Le mode et la température simulés servent uniquement au graphique.</p>
+<p class="note" id="simulationNote" aria-live="polite"></p>
+<canvas id="speedSimulation" role="img" aria-label="Vitesse cible selon la température du collecteur solaire"></canvas></figure></div></details>
+<details class="box details" id="radioPanel" hidden><summary class="radio-summary"><span class="radio-title">Sonde intérieure sans fil</span><small id="radioStatus" role="status">Bluetooth à l’arrêt</small></summary>
+<dl><div><dt>Température</dt><dd id="radioTemperature">—</dd></div><div><dt>Humidité</dt><dd id="radioHumidity">—</dd></div>
+<div><dt>Tension de la pile</dt><dd id="radioBattery">—</dd></div><div><dt>Dernière mesure</dt><dd id="radioAge">—</dd></div>
+<div><dt>Trames valides</dt><dd id="radioFrames">—</dd></div></dl>
+<div class="buttons"><a href="/api/debug/bluetooth">Diagnostic Bluetooth</a><a href="/api/debug/bluetooth/liaison">Journal des échanges</a>
+<button id="radioRetry" type="button" hidden>Démarrer le Bluetooth</button><p class="note" id="radioRetryMessage" role="status"></p></div></details>
 <footer><p>)HTML" DEVICE_LABEL R"HTML( · v)HTML" VENTI_VERSION R"HTML(</p><nav><a href="/api/mesures">JSON simplifié</a><a href="/api/mesures/details">JSON complet</a></nav></footer>
 <noscript>Active JavaScript pour afficher les mesures ou ouvre la page Mesures JSON.</noscript>
 </main><script>
@@ -218,8 +228,6 @@ function renderProbe(probe,live){
                stations_multiples:'Plusieurs stations. Choisis une station.',mesures_absentes:'Mesures météo indisponibles',
                ok:probe?.station??'Connecté'};
  el('probeStatus').textContent=live?(labels[probe?.etat]??'État inconnu'):'Connexion interrompue';
- el('probeTemperature').textContent=Number.isFinite(probe?.temperature_C)?fmt(probe.temperature_C)+' °C':'—';
- el('probeHumidity').textContent=Number.isFinite(probe?.humidite_pct)?fmt(probe.humidite_pct)+' %':'—';
  el('probeAge').textContent=Number.isFinite(probe?.age_ms)?'Il y a '+Math.floor(probe.age_ms/1000).toLocaleString('fr-FR')+' s':'—';
  if(live&&probe?.etat==='ok'&&Number.isFinite(probe.reception_ms)){
   const reception=JSON.stringify([probe.hote,probe.station,probe.reception_ms]);
@@ -248,6 +256,7 @@ el('probeForm').onsubmit=async event=>{
 };
 const targetInput=el('temperatureTarget');
 const simulationCanvas=el('speedSimulation');
+const simulationMode=el('simulationMode'), simulationInside=el('simulationInside');
 let simulationRegulation;
 let targetEdited=false;
 const indoorPriority=el('indoorPriority');
@@ -261,6 +270,10 @@ indoorPriority.onchange=async()=>{
  }catch{message.textContent='Impossible de joindre la centrale.'}
  finally{indoorPriority.disabled=false;refresh()}
 };
+function simulationSlope(mode,calculation){
+ return mode==='chauffage'?calculation.pente_chauffage_tr_min_par_C??calculation.plafond_tr_min*0.05:
+  mode==='rafraichissement'?calculation.pente_rafraichissement_tr_min_par_C??calculation.plafond_tr_min*0.15:0;
+}
 function simulatedRpm(mode,inside,target,collector,calculation){
  const heating=mode==='chauffage';
  if(!heating&&mode!=='rafraichissement')return 0;
@@ -268,23 +281,31 @@ function simulatedRpm(mode,inside,target,collector,calculation){
  const delta=direction*(collector-target);
  if(direction*(inside-target)>=200||direction*(collector-inside)<=0||delta<=0)return 0;
  return Math.min(calculation.plafond_tr_min,Math.max(calculation.plancher_tr_min,
-  Math.round(delta*calculation.pente_tr_min_par_C/100)));
+  Math.round(delta*simulationSlope(mode,calculation)/100)));
 }
 function drawSpeedSimulation(){
  if(!simulationRegulation)return;
- const {mode,temperature_interieure_moteur_C:inside,calcul_moteur:calculation}=simulationRegulation;
+ const {calcul_moteur:calculation}=simulationRegulation;
+ const actual=simulationMode.value==='actuel';
+ const mode=actual?simulationRegulation.mode:simulationMode.value;
+ const inside=actual?simulationRegulation.temperature_interieure_moteur_C:simulationInside.valueAsNumber;
+ if(actual)simulationInside.value=Number.isFinite(inside)?Math.round(inside*2)/2:20;
+ el('simulationInsideValue').textContent=Number.isFinite(inside)?fmt(inside)+' °C':'—';
+ simulationInside.setAttribute('aria-valuetext',el('simulationInsideValue').textContent);
  const target=targetInput.valueAsNumber;
  const note=el('simulationNote');
  const modes={chauffage:'Chauffage',rafraichissement:'Rafraîchissement',equilibre:'Équilibre'};
- const ready=Number.isFinite(inside)&&Number.isFinite(target)&&target>=0&&target<=50&&
+ const ready=Number.isFinite(inside)&&inside>=0&&inside<=50&&Number.isFinite(target)&&target>=0&&target<=50&&
   modes[mode]&&Number.isFinite(calculation?.pente_tr_min_par_C);
  simulationCanvas.hidden=!ready;
  if(!ready){
   note.textContent=!Number.isFinite(target)||target<0||target>50?'Saisis une consigne entre 0 et 50 °C.':
-   !Number.isFinite(inside)?'Température intérieure indisponible.':'Mode saisonnier indisponible.';
+   !Number.isFinite(inside)||inside<0||inside>50?'Renseigne une température intérieure entre 0 et 50 °C.':'Mode saisonnier indisponible.';
   return;
  }
- note.textContent=modes[mode]+' · Intérieur '+fmt(inside)+' °C · Consigne '+fmt(target)+' °C';
+ const rpmSlope=simulationSlope(mode,calculation);
+ const slope=100*rpmSlope/calculation.plafond_tr_min;
+ note.textContent=modes[mode]+' · Intérieur '+fmt(inside)+' °C · Consigne '+fmt(target)+' °C · '+fmt(slope)+' % par °C';
  const width=simulationCanvas.clientWidth, height=simulationCanvas.clientHeight;
  if(!width||!height)return;
  const ratio=Math.min(2,window.devicePixelRatio||1);
@@ -309,7 +330,7 @@ function drawSpeedSimulation(){
  const targetCenti=Math.round(100*target), insideCenti=Math.round(100*inside);
  const direction=mode==='rafraichissement'?-1:1;
  const threshold=mode==='rafraichissement'?Math.min(targetCenti,insideCenti):Math.max(targetCenti,insideCenti);
- const atRpm=rpm=>targetCenti+direction*Math.ceil(rpm*100/calculation.pente_tr_min_par_C);
+ const atRpm=rpm=>targetCenti+direction*Math.ceil(rpm*100/rpmSlope);
  const points=[500,5000,threshold,threshold+direction,atRpm(calculation.plancher_tr_min),atRpm(calculation.plafond_tr_min)]
   .filter(t=>t>=500&&t<=5000).sort((a,b)=>a-b);
  const rpmAt=t=>simulatedRpm(mode,insideCenti,targetCenti,t,calculation);
@@ -321,6 +342,12 @@ function drawSpeedSimulation(){
  ctx.stroke();
 }
 targetInput.oninput=()=>{targetEdited=true;drawSpeedSimulation()};
+simulationMode.onchange=()=>{
+ simulationInside.disabled=simulationMode.value==='actuel';
+ if(!simulationInside.disabled)simulationInside.value=simulationMode.value==='rafraichissement'?25:20;
+ drawSpeedSimulation();
+};
+simulationInside.oninput=drawSpeedSimulation;
 new ResizeObserver(drawSpeedSimulation).observe(simulationCanvas);
 function renderRegulation(regulation,station,live,rpm){
  const indoorLabels={wireless:'Sonde intérieure sans fil',filaire:'Sonde filaire intérieure',
@@ -333,7 +360,8 @@ function renderRegulation(regulation,station,live,rpm){
  el('home').textContent=hasIndoor?indoor.toLocaleString('fr-FR',{minimumFractionDigits:1,maximumFractionDigits:2}):'—';
  el('homeHumidity').hidden=!hasIndoor;
  el('homeHumidity').textContent=Number.isFinite(humidity)?fmt(humidity)+' % d’humidité relative':'Humidité relative indisponible';
- el('homeNote').textContent=live?(hasIndoor?'Utilisée pour le pilotage moteur':'Aucune source disponible'):
+ el('homeNote').hidden=live&&hasIndoor;
+ el('homeNote').textContent=live?(hasIndoor?'':'Aucune source disponible'):
   (hasIndoor?'Dernière valeur reçue · connexion interrompue':'Connexion interrompue');
  if(!regulation)return;
  el('regulationPanel').hidden=false;
@@ -353,6 +381,8 @@ function renderRegulation(regulation,station,live,rpm){
  const calculation=regulation.calcul_moteur;
  el('motorCalculation').hidden=!calculation;
  if(!calculation)return;
+ el('motorDemandLabel').textContent='Demande théorique à '+fmt(100*calculation.pente_tr_min_par_C/calculation.plafond_tr_min)+
+  ' % par °C ('+calculation.pente_tr_min_par_C+' tr/min)';
  const number=n=>n.toLocaleString('fr-FR',{maximumFractionDigits:2});
  const format=(n,unit)=>Number.isFinite(n)?number(n)+' '+unit:'—';
  const heating=regulation.mode==='chauffage';
@@ -403,7 +433,6 @@ function render(m,live){
  const nominal=m.ventilateur_nominal_tr_min;
  const nominalShare=valid&&Number.isFinite(nominal)&&nominal>0?
   ' · '+(100*n/nominal).toLocaleString('fr-FR',{maximumFractionDigits:1})+' % du nominal':'';
- el('motion').textContent=valid?(n>0?'En rotation':'À l’arrêt'):'État inconnu';
  el('rpm').textContent=(valid?n.toLocaleString('fr-FR'):'—')+' tr/min'+nominalShare;
  const blades=el('blades');
  const secondsPerTurn=valid&&n>0?Math.min(5,Math.max(0.35,2000/n)):2;
@@ -415,6 +444,10 @@ function render(m,live){
                            status==='nack'?'Aucun acquittement à cette adresse':missing;
  sensor('air',m.air_entrant,sensorStatus(m.i2c?.['0x45']));
  const panelTemperature=conversion?.panneau_C;
+ const houseTemperature=value=>Number.isFinite(value)?fmt(value)+'°':'—';
+ el('houseRoof').textContent=houseTemperature(panelTemperature);
+ el('houseAir').textContent=houseTemperature(m.air_entrant?.temperature_C);
+ el('houseInside').textContent=houseTemperature(m.regulation?.temperature_interieure_moteur_C);
  sensor('roof',{temperature_C:panelTemperature},Number.isFinite(panelTemperature)?'Thermistance du panneau':missing);
  el('fresh').textContent=live?'Relevé à '+new Date().toLocaleTimeString('fr-FR'):'Connexion interrompue';
 }
@@ -436,7 +469,7 @@ async function refresh(){
  }
 }
 const forceSpeed=el('forceSpeed');
-let forceEdited=false;
+let forceEdited=false,motorControlLive=false;
 function showForcedSelection(m){
  const percent=forceSpeed.valueAsNumber;
  const nominal=m.ventilateur_nominal_tr_min;
@@ -445,8 +478,9 @@ function showForcedSelection(m){
  const suffix=Number.isFinite(nominal)&&Number.isFinite(minimum)?' · '+rpm.toLocaleString('fr-FR')+' tr/min':'';
  el('forceValue').textContent=percent+' %'+suffix;
 }
-forceSpeed.oninput=()=>{forceEdited=true;showForcedSelection(lastMeasures)};
+forceSpeed.oninput=()=>{forceEdited=true;renderMotorControl(lastMeasures,motorControlLive)};
 function renderMotorControl(m,live){
+ motorControlLive=live;
  const mode=m.mode_pilotage;
  const showing=typeof mode==='string';
  const waiting=mode==='force_attente_cycle';
@@ -458,19 +492,25 @@ function renderMotorControl(m,live){
   showing?(seasonal[m.regulation?.mode]??'Automatique'):'Mode en attente';
  const toggle=el('motorModeToggle');
  toggle.hidden=!showing;
- toggle.textContent=paused?'Automatique':'Pause';
+ toggle.setAttribute('aria-checked',String(!paused));
+ toggle.setAttribute('aria-label',paused?'Ventilation en pause':forced?'Ventilation en marche':'Pilotage automatique');
+ el('switchRunLabel').textContent=forced?'Marche':'Auto';
  toggle.dataset.command=paused?'auto':'pause';
  toggle.disabled=!live||motorCommandPending;
  el('motorForcePanel').hidden=!showing;
- el('forceSubmit').disabled=!live||motorCommandPending;
- forceSpeed.disabled=motorCommandPending;
+ el('forceSubmit').disabled=!showing||!live||motorCommandPending||!forceEdited||!forceSpeed.checkValidity();
+ forceSpeed.disabled=!showing||!live||motorCommandPending;
+ if(!forceEdited){
+  const rpm=m.ventilateur_tr_min, nominal=m.ventilateur_nominal_tr_min;
+  forceSpeed.value=Number.isFinite(rpm)&&rpm>=0&&Number.isFinite(nominal)&&nominal>0?
+   Math.max(0,Math.min(100,Math.round(100*rpm/nominal))):0;
+ }
  const stop=el('forceStop');
  stop.hidden=!forced;
  stop.disabled=!live||motorCommandPending;
  const status=el('forceStatus');
  status.hidden=!forced;
  if(forced){
-  if(!forceEdited&&Number.isFinite(m.forcage_pct))forceSpeed.value=m.forcage_pct;
   status.textContent=(Number.isFinite(m.forcage_pct)?m.forcage_pct+' % · ':'')+
    (waiting?'En attente du prochain cycle automatique':'Jusqu’à l’arrêt calculé');
  }
@@ -487,13 +527,13 @@ async function setMotorMode(command){
   message.textContent=(await response.text())||(response.ok?'Commande enregistrée.':'Commande refusée.');
   if(response.ok)forceEdited=false;
  }catch{message.textContent='Impossible de joindre la centrale.'}
- finally{motorCommandPending=false;refresh()}
+ finally{motorCommandPending=false;renderMotorControl(lastMeasures,motorControlLive);refresh()}
 }
 el('motorModeToggle').onclick=()=>setMotorMode(el('motorModeToggle').dataset.command);
 el('forceStop').onclick=()=>setMotorMode('pause');
 el('forceForm').onsubmit=event=>{
  event.preventDefault();
- if(forceSpeed.checkValidity())setMotorMode('force-pct:'+forceSpeed.valueAsNumber);
+ if(forceEdited&&!el('forceSubmit').disabled&&forceSpeed.checkValidity())setMotorMode('force-pct:'+forceSpeed.valueAsNumber);
 };
 refresh();
 </script></html>)HTML";
@@ -811,7 +851,8 @@ static const char historyPage[] = UI_START R"HTML(
 main{max-width:1180px}#legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0}
 #legend label{display:flex;align-items:center;gap:6px;margin:0;font-size:13px;font-weight:600;cursor:pointer}
 #legend input{width:auto;margin:0;accent-color:var(--series)}.swatch{width:12px;height:3px;background:var(--series)}
-#chart{display:block;width:100%;height:clamp(280px,55vh,520px);touch-action:pan-y}
+#chart{display:block;width:100%;height:clamp(280px,55vh,520px);touch-action:none;cursor:crosshair;user-select:none}
+#historyZoom{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:10px 0}#historyReset{padding:8px 12px;font-size:13px}
 #axes{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12px;margin:0 0 6px}
 #values{min-height:44px;margin:10px 0 0;font-size:13px;overflow-wrap:anywhere}
 </style>
@@ -821,7 +862,9 @@ main{max-width:1180px}#legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12
 <section class="box" aria-label="Courbes de Venti’Connect et de Probe">
 <div id="legend" role="group" aria-label="Courbes à afficher"></div>
 <div id="axes"></div>
-<canvas id="chart" tabindex="0" aria-label="Graphique de −72 h à +24 h. Utilisez les flèches pour consulter les valeurs."></canvas>
+<div id="historyZoom"><p class="note" id="zoomRange" role="status">Vue complète · 96 h</p><button id="historyReset" type="button" disabled>Vue complète</button></div>
+<p class="note" id="zoomHint">Glisse sur une plage pour zoomer (1 h minimum). Double-clique pour revenir à la vue complète.</p>
+<canvas id="chart" tabindex="0" aria-describedby="zoomHint" aria-label="Graphique de −72 h à +24 h. Utilisez les flèches pour consulter les valeurs, Échap pour la vue complète."></canvas>
 <p id="values" aria-live="polite">Déplace le curseur sur le graphique pour lire les valeurs.</p>
 </section></main>
 <script>
@@ -853,23 +896,30 @@ const choices=[
 const date=new Intl.DateTimeFormat('fr-FR',{weekday:'short',hour:'2-digit',minute:'2-digit'});
 const number=new Intl.NumberFormat('fr-FR',{maximumFractionDigits:1});
 let now=Date.now()/1000,from=now-72*hour,to=now+24*hour,probeAnchor=now,currentTarget=null,targetChanges=[],cursor=null,plot=null;
+let fullFrom=from,fullTo=to,zoomed=false,brush=null;
 let frame=0;
 const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
 function scheduleDraw(){
  if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw()});
 }
 
+function visiblePoints(points){
+ const first=points.findIndex(row=>row[0]>=from);
+ if(first<0)return points.length?[points[points.length-1]]:[];
+ const end=points.findIndex((row,index)=>index>=first&&row[0]>to);
+ return points.slice(Math.max(0,first-1),end<0?points.length:end+1);
+}
 function lineData(choice){
  if(choice.source==='venti'&&choice.index===7){
-  const points=targetChanges.filter(([stamp,value])=>stamp>=from&&stamp<=now&&Number.isFinite(value))
+  const points=targetChanges.filter(([stamp,value])=>stamp<=now&&Number.isFinite(value))
    .map(([stamp,value])=>{const row=[stamp];row[7]=value;return row});
-  if(Number.isFinite(currentTarget))for(const stamp of [now,to]){
+  if(Number.isFinite(currentTarget))for(const stamp of [now,Math.max(now,to)]){
    const row=[stamp];row[7]=currentTarget;points.push(row);
   }
-  return {...choice,points,forecast:now};
+  return {...choice,points:visiblePoints(points),forecast:now};
  }
- const points=sources[choice.source].filter(row=>row[0]>=from&&row[0]<=to&&Number.isFinite(row[choice.index]));
- return {...choice,points,forecast:choice.source==='probe'?probeAnchor:Infinity};
+ const points=sources[choice.source].filter(row=>Number.isFinite(row[choice.index]));
+ return {...choice,points:visiblePoints(points),forecast:choice.source==='probe'?probeAnchor:Infinity};
 }
 
 function unitRange(unit,lines){
@@ -899,12 +949,19 @@ function draw(){
  const spacing=width<450?35:49;
  const left=Math.ceil(count/2)*spacing+6,right=width-Math.floor(count/2)*spacing-8,top=21,bottom=height-27;
  const x=stamp=>left+(stamp-from)/(to-from)*(right-left);
- plot={left,right,lines};
+ plot={left,right,top,bottom,lines};
+ el('historyReset').disabled=!zoomed;
+ el('zoomRange').textContent=zoomed?date.format(from*1000)+' → '+date.format(to*1000)+' · '+number.format((to-from)/hour)+' h':'Vue complète · 96 h';
  ctx.font='11px system-ui';ctx.textBaseline='middle';
- ctx.fillStyle='#edf5f9';ctx.fillRect(x(now),top,right-x(now),bottom-top);
- ctx.strokeStyle='#7f9797';ctx.setLineDash([4,4]);ctx.beginPath();
- ctx.moveTo(x(now),top);ctx.lineTo(x(now),bottom);ctx.stroke();ctx.setLineDash([]);
- ctx.fillStyle='#435e66';ctx.fillText('Prévisions',Math.min(x(now)+4,right-54),11);
+ if(to>now){
+  const futureStart=Math.max(left,x(now));
+  ctx.fillStyle='#edf5f9';ctx.fillRect(futureStart,top,right-futureStart,bottom-top);
+  ctx.fillStyle='#435e66';ctx.fillText('Prévisions',Math.min(futureStart+4,right-54),11);
+ }
+ if(now>=from&&now<=to){
+  ctx.strokeStyle='#7f9797';ctx.setLineDash([4,4]);ctx.beginPath();
+  ctx.moveTo(x(now),top);ctx.lineTo(x(now),bottom);ctx.stroke();ctx.setLineDash([]);
+ }
  for(let i=0;i<5;i++){
   const y=top+(bottom-top)*i/4;
   ctx.strokeStyle='#dce6e6';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
@@ -921,11 +978,13 @@ function draw(){
    ctx.fillText(number.format(value),axis+(onRight?4:-4),y(unit,value));
  });
  ctx.textAlign='left';ctx.fillStyle='#435e66';
- const ticks=width<480?[from,now,to]:[from,from+24*hour,from+48*hour,now,to];
+ const tickCount=width<480?2:4;
+ const ticks=Array.from({length:tickCount+1},(_,i)=>from+(to-from)*i/tickCount);
  for(const stamp of ticks){
-  const label=stamp===now?'Maintenant':width<480?(stamp===from?'−72 h':'+24 h'):date.format(stamp*1000);
+  const label=stamp===now?'Maintenant':date.format(stamp*1000);
   ctx.fillText(label,clamp(x(stamp)-ctx.measureText(label).width/2,0,width-ctx.measureText(label).width),height-9);
  }
+ ctx.save();ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
  for(const line of lines){
   const {color,unit,index,points,source,forecast}=line;
   const linked=(a,b)=>a&&b&&(index===7||b[0]-a[0]<=
@@ -957,6 +1016,12 @@ function draw(){
   ctx.strokeStyle='#53656a';ctx.lineWidth=1;ctx.beginPath();
   ctx.moveTo(x(cursor),top);ctx.lineTo(x(cursor),bottom);ctx.stroke();
  }
+ if(brush){
+  const start=x(Math.min(brush.start,brush.end)),end=x(Math.max(brush.start,brush.end));
+  ctx.fillStyle='rgba(17,101,82,0.18)';ctx.fillRect(start,top,end-start,bottom-top);
+  ctx.strokeStyle='#116552';ctx.strokeRect(start,top,end-start,bottom-top);
+ }
+ ctx.restore();
  if(!lines.some(line=>line.points.length)){
   ctx.fillStyle='#435e66';ctx.textAlign='center';ctx.fillText('Aucun relevé pour les courbes sélectionnées',width/2,height/2);
  }
@@ -981,15 +1046,51 @@ function draw(){
  }
  values.textContent=date.format(cursor*1000)+' · '+(readings.join(' / ')||'Aucune mesure');
 }
+function timeAt(event){
+ const offset=event.clientX-chart.getBoundingClientRect().left;
+ return from+(to-from)*clamp((offset-plot.left)/(plot.right-plot.left),0,1);
+}
+function cancelBrush(){
+ const active=brush;brush=null;
+ if(active&&chart.hasPointerCapture(active.id))chart.releasePointerCapture(active.id);
+ scheduleDraw();
+}
+function resetZoom(){
+ cancelBrush();zoomed=false;from=fullFrom;to=fullTo;cursor=null;
+ values.textContent='Déplace le curseur sur le graphique pour lire les valeurs.';draw();
+}
+chart.addEventListener('pointerdown',event=>{
+ if(!plot||brush||!event.isPrimary||event.button!==0)return;
+ const bounds=chart.getBoundingClientRect(),x=event.clientX-bounds.left,y=event.clientY-bounds.top;
+ if(x<plot.left||x>plot.right||y<plot.top||y>plot.bottom)return;
+ brush={id:event.pointerId,start:timeAt(event),end:timeAt(event),pixel:event.clientX};
+ chart.setPointerCapture(event.pointerId);chart.focus({preventScroll:true});scheduleDraw();
+});
 chart.addEventListener('pointermove',event=>{
  if(!plot)return;
- const offset=event.clientX-chart.getBoundingClientRect().left;
- cursor=from+(to-from)*clamp((offset-plot.left)/(plot.right-plot.left),0,1);scheduleDraw();
+ if(brush){if(event.pointerId!==brush.id)return;brush.end=timeAt(event)}
+ cursor=timeAt(event);scheduleDraw();
 });
+chart.addEventListener('pointerup',event=>{
+ if(!brush||event.pointerId!==brush.id)return;
+ const selection={...brush,end:timeAt(event)};cancelBrush();
+ if(Math.abs(event.clientX-selection.pixel)<5)return;
+ const duration=Math.max(hour,Math.abs(selection.end-selection.start));
+ const center=(selection.start+selection.end)/2;
+ const start=clamp(center-duration/2,from,to-duration);
+ from=start;to=start+duration;zoomed=true;cursor=null;
+ values.textContent='Déplace le curseur sur le graphique pour lire les valeurs.';draw();
+});
+chart.addEventListener('pointercancel',event=>{if(brush?.id===event.pointerId)cancelBrush()});
+chart.addEventListener('lostpointercapture',event=>{if(brush?.id===event.pointerId)cancelBrush()});
+chart.addEventListener('dblclick',event=>{event.preventDefault();resetZoom()});
+el('historyReset').onclick=resetZoom;
 chart.addEventListener('pointerleave',()=>{
+ if(brush)return;
  cursor=null;values.textContent='Déplace le curseur sur le graphique pour lire les valeurs.';scheduleDraw();
 });
 chart.addEventListener('keydown',event=>{
+ if(event.key==='Escape'||event.key==='Home'){event.preventDefault();resetZoom();return}
  if(event.key!=='ArrowLeft'&&event.key!=='ArrowRight')return;
  event.preventDefault();
  cursor=clamp((cursor??now)+(event.key==='ArrowRight'?hour:-hour),from,to);draw();
@@ -1004,7 +1105,11 @@ async function load(url){
 async function refresh(){
  const [probe,venti]=await Promise.allSettled([load('/api/historique/probe'),load('/api/historique/venti')]);
  now=(venti.value?.fin)||Date.now()/1000;
- from=now-72*hour;to=now+24*hour;
+ fullFrom=now-72*hour;fullTo=now+24*hour;
+ if(zoomed){
+  const duration=to-from;from=clamp(from,fullFrom,fullTo-duration);to=from+duration;
+ }else{from=fullFrom;to=fullTo}
+ if(brush)cancelBrush();
  if(probe.status==='fulfilled'){sources.probe=probe.value.points;probeAnchor=probe.value.fin||now}
  if(venti.status==='fulfilled'){
   sources.venti=venti.value.points;
