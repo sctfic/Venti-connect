@@ -59,6 +59,50 @@ static uint32_t targetSequence;
 static int16_t lastLocalTarget = noHistoryValue;
 static portMUX_TYPE localHistoryLock = portMUX_INITIALIZER_UNLOCKED;
 static constexpr uint32_t localHistorySignature = 0x564C4802;
+static constexpr int16_t supplyWarningCentiVolts = 2300;
+static constexpr bool lowSupply(int16_t value) { return value != noHistoryValue && value < supplyWarningCentiVolts; }
+static_assert(lowSupply(2299) && !lowSupply(2300) && !lowSupply(noHistoryValue), "Supply warning threshold");
+struct SupplyHistoryPoint {
+    uint32_t slot, firstSample, minimumAt, firstLow, lastLow, lowCount;
+    int16_t minimum;
+};
+// Separate from the retained climate layout: older temperature histories stay compatible.
+static SupplyHistoryPoint supplyHistory[72];
+
+static void recordSupplyHistory(uint32_t stamp, int16_t voltage) {
+    if (voltage == noHistoryValue) return;
+    const uint32_t slot = stamp / historyHour;
+    auto &point = supplyHistory[slot % 72];
+    if (point.slot != slot) point = {slot, stamp, stamp, 0, 0, 0, voltage};
+    if (voltage < point.minimum) { point.minimum = voltage; point.minimumAt = stamp; }
+    if (lowSupply(voltage)) {
+        if (!point.firstLow) point.firstLow = stamp;
+        point.lastLow = stamp;
+        ++point.lowCount;
+    }
+}
+
+static void formatSupplyHistory(char *buffer, size_t capacity) {
+    const time_t clock = time(nullptr);
+    const uint32_t currentSlot = clock >= firstHistoryClock ? uint32_t(clock) / historyHour : 0;
+    uint32_t since = 0, minimumAt = 0, firstLow = 0, lastLow = 0, lowCount = 0;
+    int16_t minimum = noHistoryValue;
+    portENTER_CRITICAL(&localHistoryLock);
+    for (const auto &point : supplyHistory) {
+        if (!currentSlot || !point.slot || point.slot > currentSlot || currentSlot - point.slot >= 72) continue;
+        if (!since || point.firstSample < since) since = point.firstSample;
+        if (minimum == noHistoryValue || point.minimum < minimum) { minimum = point.minimum; minimumAt = point.minimumAt; }
+        if (point.firstLow && (!firstLow || point.firstLow < firstLow)) firstLow = point.firstLow;
+        lastLow = max(lastLow, point.lastLow);
+        lowCount += point.lowCount;
+    }
+    portEXIT_CRITICAL(&localHistoryLock);
+    char value[12];formatHistoryValue(value, sizeof(value), minimum);
+    snprintf(buffer, capacity, "{\"seuil_V\":23,\"minimum_V\":%s,\"minimum_utc\":%lu,"
+             "\"premiere_baisse_utc\":%lu,\"derniere_baisse_utc\":%lu,\"releves_sous_seuil\":%lu,"
+             "\"depuis_utc\":%lu,\"fenetre_max_h\":72}", value, (unsigned long)minimumAt,
+             (unsigned long)firstLow, (unsigned long)lastLow, (unsigned long)lowCount, (unsigned long)since);
+}
 struct RecentLocalHistory {
     uint32_t signature;
     LocalHistoryPoint fiveMinutes[16];
@@ -177,9 +221,13 @@ static void sampleLocalHistory() {
     const time_t clock = time(nullptr);
     if (clock < firstHistoryClock) return;
     auto sample = readLocalClimate();
+    const auto analog = dashboardAnalog();
+    const int16_t voltage = uptime - analog.measuredAt <= 5000
+        ? historyValue(mainSupplyVoltage(analog.supply, analog.supplyMv)) : noHistoryValue;
     const int rpm = fanRpm.load();
     if (rpm >= 0 && rpm <= INT16_MAX) sample.rpm = int16_t(rpm);
     portENTER_CRITICAL(&localHistoryLock);
+    recordSupplyHistory(uint32_t(clock), voltage);
     mergeClimate(historyMinutes, clock, sample);
     mergeClimate(historyFiveMinutes, clock, sample);
     mergeClimate(historyHours, clock, sample);
@@ -298,7 +346,9 @@ static esp_err_t localHistoryResponse(httpd_req_t *request) {
         !writeRecentMinutes(writer, now - historyHour, now) || !writer.flush()) return ESP_FAIL;
     if (httpd_resp_sendstr_chunk(request, "],\"consignes\":[") != ESP_OK) return ESP_FAIL;
     writer.newArray();
-    if (!writeTargetChanges(writer, from, now) || httpd_resp_sendstr_chunk(request, "]}") != ESP_OK) return ESP_FAIL;
+    if (!writeTargetChanges(writer, from, now) || httpd_resp_sendstr_chunk(request, "],\"alimentation_historique\":") != ESP_OK) return ESP_FAIL;
+    char supply[320];formatSupplyHistory(supply, sizeof(supply));
+    if (httpd_resp_sendstr_chunk(request, supply) != ESP_OK || httpd_resp_sendstr_chunk(request, "}") != ESP_OK) return ESP_FAIL;
     return httpd_resp_send_chunk(request, nullptr, 0);
 }
 #endif

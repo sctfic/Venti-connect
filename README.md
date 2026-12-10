@@ -9,6 +9,12 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.5.05
+
+La consigne se règle avec un curseur gradué au dixième de degré et s’enregistre automatiquement au relâchement. Le simulateur suit la saisie sans écriture pendant le déplacement. Le menu en haut à droite regroupe l’historique, la mise à jour, le redémarrage et les deux liens JSON. L’heure du dernier relevé est affichée à côté de la tension, sous la maison.
+
+La maison reste à droite sur ordinateur. À gauche se suivent le mode, Auto/Pause, la consigne et la vitesse. La tension change de couleur sous 23 V. Une alerte sur l’accueil et l’historique indique le minimum, sa date, le dernier relevé faible et le nombre de relevés sous le seuil. Le suivi de tension commence au démarrage et conserve au maximum 72 h en mémoire ; il repart après un redémarrage, sans modifier l’historique de température conservé. Son résumé est disponible dans `alimentation_historique` sur les API de mesures détaillées et d’historique.
+
 ## Version 0.5.04
 
 L’accueil regroupe l’interrupteur Auto/Pause, le mode saisonnier préfixé par « Mode : » et le réglage de consigne sur la première ligne de la zone principale. La tension d’alimentation apparaît sous la maison. Les volets « Forcer la vitesse » et « Météo Probe » sont repliés par défaut. Le simulateur repère la température intérieure actuellement mesurée par une ligne verticale, même lorsqu’une autre température est simulée.

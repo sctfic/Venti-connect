@@ -22,7 +22,7 @@ struct LocalActionRejection {
 class FirmwareInput;
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.5.04"
+#define VENTI_VERSION "0.5.05"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -524,7 +524,7 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     const bool dashboard = httpd_req_get_url_query_str(request, query, sizeof(query)) == ESP_OK &&
                            strcmp(query, "vue=accueil") == 0;
     // Both views are served by the same HTTP task. The complete diagnostic streams in sections.
-    static char json[3500];
+    static char json[3900];
     char inside[96], intake[96];
     portENTER_CRITICAL(&sampleLock);
     const unsigned long measured = lastSampleTime;
@@ -595,12 +595,13 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     if (length < 0 || size_t(length) >= sizeof(json))
         return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
     if (dashboard) {
-        char radio[520], probe[720], regulation[1152];
+        char radio[520], probe[720], regulation[1152], supplyHistory[320];
         formatRadioStatus(radio, sizeof(radio));
         formatProbeStatus(probe, sizeof(probe));
         formatRegulation(regulation, sizeof(regulation));
+        formatSupplyHistory(supplyHistory, sizeof(supplyHistory));
         const int tail = snprintf(json + length, sizeof(json) - length,
-                                  "},\"radio\":%s,\"probe\":%s,\"regulation\":%s}", radio, probe, regulation);
+                                  "},\"radio\":%s,\"probe\":%s,\"regulation\":%s,\"alimentation_historique\":%s}", radio, probe, regulation, supplyHistory);
         if (tail < 0 || size_t(length) + size_t(tail) >= sizeof(json))
             return sendText(request, "500 Internal Server Error", "Mesures trop longues.");
         return httpd_resp_sendstr(request, json);
@@ -634,6 +635,9 @@ static esp_err_t detailedMeasures(httpd_req_t *request) {
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
         httpd_resp_sendstr_chunk(request, ",\"regulation\":") != ESP_OK) return ESP_FAIL;
     formatRegulation(json, sizeof(json));
+    if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
+        httpd_resp_sendstr_chunk(request, ",\"alimentation_historique\":") != ESP_OK) return ESP_FAIL;
+    formatSupplyHistory(json, sizeof(json));
     if (httpd_resp_sendstr_chunk(request, json) != ESP_OK ||
         httpd_resp_sendstr_chunk(request, "}") != ESP_OK) return ESP_FAIL;
     return httpd_resp_send_chunk(request, nullptr, 0);
