@@ -22,7 +22,7 @@ struct LocalActionRejection {
 class FirmwareInput;
 
 #ifndef VENTI_VERSION
-#define VENTI_VERSION "0.5.07"
+#define VENTI_VERSION "0.5.08"
 #endif
 
 #if CONFIG_IDF_TARGET_ESP32S3

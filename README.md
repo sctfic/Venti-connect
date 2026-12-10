@@ -9,6 +9,10 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.5.08
+
+Le ΔT de pilotage utilise la température intérieure sélectionnée : collecteur − intérieur en chauffage, intérieur − collecteur en rafraîchissement. Les pentes restent respectivement de 5 % et 15 % du régime nominal par °C. La consigne conserve son rôle pour les seuils intérieurs de ±2 °C et le mode saisonnier. Le simulateur et l’équation affichée utilisent le même ΔT ; un échange utile peut démarrer même si le collecteur n’a pas franchi la consigne.
+
 ## Version 0.5.07
 
 Les alertes de tension sous 23 V sont confirmées par trois mesures fraîches consécutives à 0, 5 et 10 secondes. Une mesure normale ou indisponible annule la confirmation. Le nombre d’alertes, la date de la dernière et le minimum daté sont sauvegardés en mémoire persistante, avec des synthèses de trois heures sur les dix derniers jours. La tension pulse en rouge pour les nouvelles alertes. Un clic ouvre une modale détaillée ; sa fermeture acquitte uniquement les alertes affichées, sans supprimer les données. La tension redevient normale et reste cliquable. Les synthèses sorties de la fenêtre de dix jours ne sont plus comptées.

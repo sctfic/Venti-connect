@@ -1138,8 +1138,8 @@ static constexpr bool insideAllowsMotor(SeasonalMode mode, int target, int insid
 
 static constexpr unsigned thermalDemand(SeasonalMode mode, int target, int inside, int panel) {
     return target != noHistoryValue && inside != noHistoryValue && panel != noHistoryValue &&
-           insideAllowsMotor(mode, target, inside) && motorDelta(mode, inside, panel) > 0 &&
-           motorDelta(mode, target, panel) > 0 ? unsigned(motorDelta(mode, target, panel)) : 0;
+           insideAllowsMotor(mode, target, inside) && motorDelta(mode, inside, panel) > 0
+           ? unsigned(motorDelta(mode, inside, panel)) : 0;
 }
 static constexpr unsigned idealMotorRpm(SeasonalMode mode, unsigned delta) {
     return (delta * motorRpmPerDegree(mode) + 50U) / 100U;
@@ -1153,13 +1153,13 @@ static_assert(limitedMotorRpm(SeasonalMode::Heating, 0) == 0 && limitedMotorRpm(
               limitedMotorRpm(SeasonalMode::Cooling, 100) == 750 && limitedMotorRpm(SeasonalMode::Cooling, 200) == 1500 &&
               limitedMotorRpm(SeasonalMode::Cooling, 666) == 4995 && limitedMotorRpm(SeasonalMode::Cooling, 667) == 5000 &&
               limitedMotorRpm(SeasonalMode::Balanced, 100) == 0, "Seasonal RPM limits");
-static_assert(thermalDemand(SeasonalMode::Heating, 2100, 2299, 2500) == 400 &&
+static_assert(thermalDemand(SeasonalMode::Heating, 2100, 2299, 2500) == 201 &&
               thermalDemand(SeasonalMode::Heating, 2100, 2300, 2500) == 0 &&
               thermalDemand(SeasonalMode::Heating, 2100, 2200, 2150) == 0 &&
-              thermalDemand(SeasonalMode::Heating, 2100, 1800, 2000) == 0 &&
-              thermalDemand(SeasonalMode::Cooling, 2100, 1901, 1500) == 600 &&
+              thermalDemand(SeasonalMode::Heating, 2100, 1800, 2000) == 200 &&
+              thermalDemand(SeasonalMode::Cooling, 2100, 1901, 1500) == 401 &&
               thermalDemand(SeasonalMode::Cooling, 2100, 1900, 1500) == 0 &&
-              thermalDemand(SeasonalMode::Cooling, 2100, 2300, 2100) == 0, "Seasonal limits");
+              thermalDemand(SeasonalMode::Cooling, 2100, 2300, 2100) == 200, "Seasonal limits");
 
 struct SelectedIndoorTemperature {
     const char *source;
@@ -1221,7 +1221,7 @@ static void formatRegulation(char *buffer, size_t capacity) {
     const unsigned demand = thermalDemand(mode, status.target, indoor.value, climate.panel);
     const char *condition = !activeMode ? "mode" : signedDelta == noHistoryValue ? "mesure" :
                             !insideAllowsMotor(mode, status.target, indoor.value) ? "seuil" :
-                            signedDelta <= 0 ? "delta" : targetDelta <= 0 ? "consigne" : "demande";
+                            signedDelta <= 0 ? "delta" : "demande";
     char collector[12], limit[12], delta[12], deltaTarget[12];
     formatHistoryValue(collector, sizeof(collector), climate.panel);
     formatHistoryValue(limit, sizeof(limit), threshold);

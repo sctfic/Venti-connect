@@ -292,8 +292,8 @@ function simulatedRpm(mode,inside,target,collector,calculation){
  const heating=mode==='chauffage';
  if(!heating&&mode!=='rafraichissement')return 0;
  const direction=heating?1:-1;
- const delta=direction*(collector-target);
- if(direction*(inside-target)>=200||direction*(collector-inside)<=0||delta<=0)return 0;
+ const delta=direction*(collector-inside);
+ if(direction*(inside-target)>=200||delta<=0)return 0;
  return Math.min(calculation.plafond_tr_min,Math.max(calculation.plancher_tr_min,
   Math.round(delta*simulationSlope(mode,calculation)/100)));
 }
@@ -343,8 +343,8 @@ function drawSpeedSimulation(){
  ctx.fillText('Collecteur solaire (°C)',(left+right)/2,height-15);
  const targetCenti=Math.round(100*target), insideCenti=Math.round(100*inside);
  const direction=mode==='rafraichissement'?-1:1;
- const threshold=mode==='rafraichissement'?Math.min(targetCenti,insideCenti):Math.max(targetCenti,insideCenti);
- const atRpm=rpm=>targetCenti+direction*Math.ceil(rpm*100/rpmSlope);
+ const threshold=insideCenti;
+ const atRpm=rpm=>insideCenti+direction*Math.ceil(rpm*100/rpmSlope);
  const points=[500,5000,threshold,threshold+direction,atRpm(calculation.plancher_tr_min),atRpm(calculation.plafond_tr_min)]
   .filter(t=>t>=500&&t<=5000).sort((a,b)=>a-b);
  const rpmAt=t=>simulatedRpm(mode,insideCenti,targetCenti,t,calculation);
@@ -426,8 +426,8 @@ function renderRegulation(regulation,station,live,rpm,snapshotRevision=targetSav
  const setpoint=format(regulation.consigne_interieure_C,'°C'), threshold=format(calculation.seuil_interieur_C,'°C');
  if(Number.isFinite(calculation.seuil_interieur_C)){
   el('motorEquation').textContent='Test du seuil intérieur · '+temp+' '+(heating?'<':'>')+' '+threshold+
-   ' (consigne '+setpoint+(heating?' + 2 °C':' − 2 °C')+') · ΔT par rapport à la consigne = '+
-   (heating?collector+' − '+setpoint:setpoint+' − '+collector)+' = '+format(calculation.delta_consigne_C,'°C');
+   ' (consigne '+setpoint+(heating?' + 2 °C':' − 2 °C')+') · ΔT collecteur/intérieur = '+
+   (heating?collector+' − '+temp:temp+' − '+collector)+' = '+format(calculation.delta_C,'°C');
  }else el('motorEquation').textContent='Consigne '+setpoint+' · intérieur '+temp+' · collecteur '+collector;
  const conditions={mode:regulation.mode==='equilibre'?'Mode équilibre, ventilateur au repos.':'Mode de pilotage indisponible.',
   mesure:'Une température est indisponible.',seuil:'Le seuil intérieur ne permet pas la ventilation.',
