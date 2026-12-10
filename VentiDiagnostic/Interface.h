@@ -102,7 +102,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <summary class="radio-summary season-summary"><span class="radio-title">Mode saisonnier</span></summary>
 <dl><div><dt>Mode calculé</dt><dd id="seasonMode">—</dd></div>
 <div><dt id="seasonMeanLabel">Moyenne extérieure sur 72 h</dt><dd id="seasonMean">—</dd></div></dl>
-<p class="note">Calcul à 19 h. Chauffage si la moyenne est à plus de 0,6 °C sous la consigne, rafraîchissement si elle est à plus de 0,6 °C au-dessus. Entre les deux, le ventilateur reste au repos.</p>
+<p class="note">Calcul après chaque récupération d’historique, avec une récupération au démarrage. Chauffage si la moyenne est à plus de 0,6 °C sous la consigne, rafraîchissement si elle est à plus de 0,6 °C au-dessus. Entre les deux, le ventilateur reste au repos. En cas d’échec de récupération, le dernier mode enregistré est conservé.</p>
 <section class="details" id="motorCalculation" hidden>
 <h3>Calcul du pilotage moteur</h3>
 <p id="motorEquation">—</p>

@@ -9,6 +9,10 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.5.06
+
+Le mode saisonnier est recalculé après chaque récupération d’un historique extérieur exploitable sur trois jours. Une récupération est lancée au démarrage, même si la précédente tentative conservée en mémoire est récente. Les récupérations réussies restent espacées d’une heure ; un échec ou un historique incomplet est réessayé après environ une minute. Le dernier mode valide est enregistré en mémoire persistante et reste actif si une récupération échoue, si l’historique devient ancien ou après un redémarrage sans réseau. Les contrôles de température et les protections du moteur restent applicables.
+
 ## Version 0.5.05
 
 La consigne se règle avec un curseur gradué au dixième de degré et s’enregistre automatiquement au relâchement. Le simulateur suit la saisie sans écriture pendant le déplacement. Le menu en haut à droite regroupe l’historique, la mise à jour, le redémarrage et les deux liens JSON. L’heure du dernier relevé est affichée à côté de la tension, sous la maison.

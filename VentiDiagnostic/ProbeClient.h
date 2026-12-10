@@ -44,7 +44,6 @@ static constexpr MotorIndoorSource motorIndoorOrders[6][3] = {
 };
 static std::atomic<uint8_t> motorIndoorPriority{0};
 static constexpr unsigned probeSeriesPeriod = probeHourSeconds;
-static constexpr int seasonalDecisionHour = 19;
 static constexpr int seasonalDeadband = 60;  // Hundredths of a degree Celsius.
 struct ProbeSeriesSensor {
     const char *key;
@@ -195,24 +194,10 @@ static constexpr bool probeIntervalElapsed(time_t now, time_t previous, unsigned
     return !previous || (now >= previous && now - previous >= period);
 }
 
-static time_t seasonalCutoff(time_t now) {
-    struct tm local{};
-    if (now < firstHistoryClock || !localtime_r(&now, &local)) return 0;
-    local.tm_hour = seasonalDecisionHour;
-    local.tm_min = local.tm_sec = 0;
-    local.tm_isdst = -1;
-    const time_t cutoff = mktime(&local);
-    return cutoff > 0 ? cutoff : 0;
-}
-
-static constexpr bool seasonalDecisionDue(time_t now, time_t cutoff, time_t previous) {
-    return cutoff > 0 && now >= cutoff && previous < cutoff;
-}
-
-static bool reserveProbeAttempt(time_t anchor, unsigned revision) {
+static bool reserveProbeAttempt(time_t anchor, unsigned revision, bool force) {
     portENTER_CRITICAL(&probeLock);
     const bool due = revision == probeState.generation &&
-                     probeIntervalElapsed(anchor, retainedProbe.lastAttempt, probeSeriesPeriod);
+                     (force || probeIntervalElapsed(anchor, retainedProbe.lastAttempt, probeSeriesPeriod));
     if (due) retainedProbe.lastAttempt = uint32_t(anchor);
     portEXIT_CRITICAL(&probeLock);
     return due;
@@ -819,7 +804,9 @@ static bool decodeProbeSeries(JsonStream &json, const char *station, time_t anch
     return hasHistory;
 }
 
-static void collectProbeSeries(const ProbeSettings &settings, const char *station, time_t anchor, unsigned revision) {
+static void updateSeasonalDecision(time_t anchor, const ProbeSettings &source, unsigned revision);
+
+static bool collectProbeSeries(const ProbeSettings &settings, const char *station, time_t anchor, unsigned revision) {
     ProbeSeriesReport report;
     report.status = "reponse";
     std::unique_ptr<ProbeChart> chart;
@@ -839,30 +826,31 @@ static void collectProbeSeries(const ProbeSettings &settings, const char *statio
         }
     }
     report.checkedMs = esp_timer_get_time() / 1000;
+    bool usable = false;
     portENTER_CRITICAL(&probeLock);
     if (revision == probeState.generation) {
         probeState.series = report;
-        if (chart) publishProbeHistory(*chart, report.checkedMs);
+        if (chart) {
+            publishProbeHistory(*chart, report.checkedMs);
+            usable = chart->coveredDays == 3 && chart->outsideMean != noHistoryValue;
+        }
     }
     portEXIT_CRITICAL(&probeLock);
+    if (usable) updateSeasonalDecision(anchor, settings, revision);
+    return usable;
 }
 
-static void updateSeasonalDecision(time_t anchor, const ProbeSettings &source, unsigned revision);
-
-static TickType_t pollProbe(char *station, unsigned &generation, int64_t &nextSeriesUs) {
+static TickType_t pollProbe(char *station, unsigned &generation, int64_t &nextSeriesUs, bool &forceHistory) {
     portENTER_CRITICAL(&probeLock);
     const auto settings = probeState.settings;
     const unsigned revision = probeState.generation;
     portEXIT_CRITICAL(&probeLock);
     if (revision != generation || *settings.station) {
-        if (revision != generation) nextSeriesUs = 0;
+        if (revision != generation) { nextSeriesUs = 0; forceHistory = true; }
         generation = revision;
         strcpy(station, settings.station);
     }
     if (!*settings.host) return portMAX_DELAY;
-    const time_t beforePoll = time(nullptr);
-    if (!firmwareMaintenance && beforePoll >= firstHistoryClock)
-        updateSeasonalDecision(beforePoll, settings, revision);
     int httpCode = 0;
     const char *fault = nullptr;
     ProbeReading reading;
@@ -904,29 +892,25 @@ static TickType_t pollProbe(char *station, unsigned &generation, int64_t &nextSe
     const time_t clock = time(nullptr);
     const time_t anchor = clock >= firstHistoryClock ? clock : observation;
     if (!firmwareMaintenance && wifi && *station && anchor >= firstHistoryClock &&
-        nowUs >= nextSeriesUs && reserveProbeAttempt(anchor, revision)) {
-        nextSeriesUs = nowUs + int64_t(probeSeriesPeriod) * 1000000;
-        collectProbeSeries(settings, station, anchor, revision);
+        nowUs >= nextSeriesUs && reserveProbeAttempt(anchor, revision, forceHistory)) {
+        const bool usable = collectProbeSeries(settings, station, anchor, revision);
+        forceHistory = !usable;
+        nextSeriesUs = esp_timer_get_time() + (usable ? int64_t(probeSeriesPeriod) * 1000000 : int64_t(probePeriodMs) * 1000);
     }
-    if (!firmwareMaintenance && anchor >= firstHistoryClock) updateSeasonalDecision(anchor, settings, revision);
-    const unsigned delayMs = wifi ? probePeriodMs : 10000;
-    const time_t afterPoll = time(nullptr);
-    const time_t cutoff = seasonalCutoff(afterPoll);
-    const time_t secondsUntilCutoff = cutoff - afterPoll;
-    return pdMS_TO_TICKS(secondsUntilCutoff > 0 && secondsUntilCutoff <= delayMs / 1000
-                       ? unsigned(secondsUntilCutoff) * 1000 : delayMs);
+    return pdMS_TO_TICKS(wifi ? probePeriodMs : 10000);
 }
 
 static void probeWorker(void *) {
     char station[sizeof(ProbeSettings::station)]{};
     unsigned generation = 0;
     int64_t nextSeriesUs = 0;
+    bool forceHistory = true;
     for (;;) {
         probeBusy = true;
         // Test the maintenance flag after setting probeBusy, so OTA can safely wait for idle.
         if (!firmwareMaintenance && !bluetoothStarting) fetchRequestedProbeStations();
         const TickType_t period = firmwareMaintenance || bluetoothStarting
-                                  ? portMAX_DELAY : pollProbe(station, generation, nextSeriesUs);
+                                  ? portMAX_DELAY : pollProbe(station, generation, nextSeriesUs, forceHistory);
         probeBusy = false;
         ulTaskNotifyTake(pdTRUE, period);
     }
@@ -1068,15 +1052,13 @@ static void updateSeasonalDecision(time_t anchor, const ProbeSettings &source, u
     if (target == noHistoryValue) return;
     const time_t clock = time(nullptr);
     const time_t evaluatedAt = clock >= firstHistoryClock ? clock : anchor;
-    const time_t cutoff = seasonalCutoff(evaluatedAt);
-    if (evaluatedAt < cutoff || !cutoff) return;
+    if (evaluatedAt < firstHistoryClock) return;
     const uint64_t nowMs = esp_timer_get_time() / 1000;
     SavedSeasonalDecision record{};
 
     portENTER_CRITICAL(&probeLock);
     const auto *chart = activeProbeChart();
     if (revision == probeState.generation &&
-        seasonalDecisionDue(evaluatedAt, cutoff, currentSeason.calculatedAt) &&
         probeHistoryFresh(chart, clock, nowMs)) {
         const auto mode = seasonalMode(target, chart->outsideMean, chart->coveredDays, true);
         if (mode != SeasonalMode::Unavailable) {
@@ -1131,13 +1113,12 @@ static RegulationStatus regulationStatus() {
     const auto decision = currentSeason;
     const auto *chart = activeProbeChart();
     const bool fresh = probeHistoryFresh(chart, clock, nowMs);
-    const bool usableForMode = fresh && chart->outsideMean != noHistoryValue && chart->coveredDays == 3;
     const int16_t latest = fresh ? chart->outsideMean : noHistoryValue;
     const unsigned count = chart ? chart->outsideCount : 0, days = chart ? chart->coveredDays : 0;
     portEXIT_CRITICAL(&probeLock);
     const int16_t target = temperatureTarget.load();
     const auto mode = target == noHistoryValue ? SeasonalMode::NoTarget
-                    : usableForMode ? decision.mode : SeasonalMode::Unavailable;
+                    : decision.calculatedAt ? decision.mode : SeasonalMode::Unavailable;
     return {target, latest, count, days, decision, mode};
 }
 
