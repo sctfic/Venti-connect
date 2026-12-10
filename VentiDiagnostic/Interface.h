@@ -33,9 +33,11 @@ static const char homePage[] = UI_START R"HTML(
 .probe-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}.probe-fields select{display:block;width:100%;margin:6px 0 18px;padding:12px;border:1px solid #b4c8bf;border-radius:9px;font:inherit;color:inherit;background:white}.probe-actions{display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}.probe-links{margin-left:auto;text-align:right}.probe-fields select:focus-visible{outline:3px solid #df833d;outline-offset:3px}
 @media(max-width:480px){.probe-fields{grid-template-columns:minmax(0,1fr);gap:0}}
 #motorModeToggle{position:relative;display:inline-grid;grid-template-columns:1fr 1fr;gap:0;min-width:210px;padding:4px;margin-top:12px;border:1px solid #6c9996;border-radius:30px;background:#0b3035;color:#c7e1d9;font-size:14px}#motorModeToggle[hidden]{display:none}#motorModeToggle::before{content:'';position:absolute;inset:4px auto 4px 4px;width:calc(50% - 4px);border-radius:24px;background:#d8f1e7;transition:transform .18s ease}#motorModeToggle[aria-checked=false]::before{transform:translateX(100%)}#motorModeToggle span{position:relative;z-index:1;padding:8px 14px}#motorModeToggle[aria-checked=true] span:first-child,#motorModeToggle[aria-checked=false] span:last-child{color:#113d41}#motorModeToggle:disabled{opacity:.55}.fresh-line{display:flex;justify-content:flex-end;margin:12px 0}
+.hero-controls{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap;padding:clamp(22px,4vw,42px) clamp(22px,4vw,42px) 0}.motor-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.hero-controls #motorModeToggle{min-width:170px;margin:0}.hero-controls #motorModeToggle span{padding:8px 10px}.mode-current{font-size:14px;color:#d8eee4}.hero-target{display:flex;align-items:center;gap:10px;flex-wrap:wrap;max-width:320px}.hero-target label{flex:1 0 100%;color:#c7e1d9}.hero-target input{width:110px;margin:0;padding:10px}.hero-target button{padding:10px 14px;background:#d8f1e7;color:#113d41}.hero-target #targetMessage{flex-basis:100%;color:#c7e1d9}.house-panel{margin:0;padding:12px 20px 24px}.house-panel figcaption{color:#c7e1d9;text-align:center}.hero .motor{align-self:start;padding-top:24px;padding-bottom:24px}
+.hero-target input{color:#172f34;background:white}.hero-target button:disabled{background:#718c89;color:#d0dfda}
 #forceSpeed{appearance:auto;accent-color:#116552;padding:0;border:0;margin:6px 0 0;background:transparent;min-height:44px}
 .buttons{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px}.buttons button{font-size:15px}.buttons #forceStop{background:#a0392a}.buttons #forceStop:disabled{background:#eee;color:#737373}.buttons p{font-size:14px}
-.target-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.8fr);gap:20px;align-items:start;margin-top:16px}
+.target-layout{margin-top:16px}
 .simulation{margin:0;min-width:0}.simulation figcaption{font-weight:600}.simulation canvas:not([hidden]){display:block;width:100%;height:220px}
 .simulation-controls{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.simulation-controls label{flex:1;min-width:150px}.simulation-controls select{display:block;width:100%;padding:12px;margin-top:6px;border:1px solid #b4c8bf;border-radius:9px;font:inherit;background:white;color:inherit}.simulation-controls input{margin-bottom:0}.simulation-controls :focus-visible{outline:3px solid #df833d;outline-offset:3px}
 .simulation-controls input[type=range]{appearance:auto;accent-color:#116552;padding:0;border:0;min-height:44px;background:transparent}.simulation-controls output{display:block;font-size:16px;font-weight:600;margin-top:6px}
@@ -46,7 +48,10 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <nav><a href="/update">Mise à jour et récupération</a><a href="/reboot">Redémarrer</a></nav></header>
 
 <div class="fresh-line"><div id="fresh" role="status">Lecture des mesures…</div></div>
-<section class="hero"><div class="motor"><p class="caps" id="activeMotorMode">Mode en attente</p><p id="rpm">— tr/min</p><p class="note">Alimentation · <span id="supplyVoltage">—</span></p><button id="motorModeToggle" type="button" role="switch" aria-checked="true" aria-label="Pilotage automatique" disabled hidden><span>▶ <b id="switchRunLabel">Auto</b></span><span>Ⅱ Pause</span></button></div>
+<section class="hero"><div class="hero-controls"><div class="motor-toolbar"><button id="motorModeToggle" type="button" role="switch" aria-checked="true" aria-label="Pilotage automatique" disabled hidden><span>▶ <b id="switchRunLabel">Auto</b></span><span>Ⅱ Pause</span></button><p class="mode-current" id="activeMotorMode">Mode : en attente</p></div>
+<form id="targetForm" class="hero-target"><label for="temperatureTarget">Température de consigne (°C)</label>
+<input id="temperatureTarget" type="number" min="0" max="50" step="0.1" required><button id="targetSave" type="submit">Enregistrer</button><p class="note" id="targetMessage" role="status"></p></form></div>
+<div class="motor"><p id="rpm">— tr/min</p></div><figure class="house-panel">
 <svg class="house" viewBox="0 0 500 260" role="img" aria-label="Températures du collecteur, du flux moteur et de l’intérieur de la maison, en degrés Celsius.">
 <defs><pattern id="tiles" width="23" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-29)"><path d="M0 0H23V12H0Z" fill="none" stroke="#ffddbf" stroke-width="1.3"/></pattern>
 <path id="blade" d="M306 130C299 127 286 114 296 110Q309 104 308 114L308 128Z" fill="#c4f5da"/></defs>
@@ -66,22 +71,22 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <circle cx="306" cy="131" r="29" fill="#143c40" stroke="#96dcc9" stroke-width="2.5"/>
 <g id="blades"><use href="#blade"/><use href="#blade" transform="rotate(90 306 131)"/><use href="#blade" transform="rotate(180 306 131)"/><use href="#blade" transform="rotate(270 306 131)"/></g><circle cx="306" cy="131" r="5" fill="#9de6c3"/>
 <circle cx="219" cy="97" r="23" fill="#f6d1af"/><circle cx="355" cy="94" r="23" fill="#a1dfd0"/><circle cx="326" cy="199" r="23" fill="#cae4fb"/>
-<g text-anchor="middle" dominant-baseline="central" fill="#193f43" font-size="12" font-weight="700"><text id="houseRoof" x="219" y="97">—</text><text id="houseAir" x="355" y="94">—</text><text id="houseInside" x="326" y="199">—</text></g></svg></section>
+<g text-anchor="middle" dominant-baseline="central" fill="#193f43" font-size="12" font-weight="700"><text id="houseRoof" x="219" y="97">—</text><text id="houseAir" x="355" y="94">—</text><text id="houseInside" x="326" y="199">—</text></g></svg><figcaption class="note">Alimentation · <span id="supplyVoltage">—</span></figcaption></figure></section>
 <section class="cards">
 <article class="box"><h2><span class="point roof">1</span>Sonde collecteur thermique</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Thermistance du collecteur</p></article>
 <article class="box"><h2><span class="point inlet">2</span>Sonde de flux moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
 <article class="box"><h2><span class="point inside">3</span><span id="homeSource">Température intérieure</span></h2><p class="num"><b id="home">—</b> <span>°C</span></p><p id="homeHumidity" hidden></p><p class="note" id="homeNote">En attente du premier relevé</p></article>
 </section>
-<section class="box details" id="motorForcePanel" hidden>
-<div class="line"><h2>Forcer la vitesse</h2><small id="forceStatus" hidden></small></div>
-<form id="forceForm">
+<details class="box details" id="motorForcePanel" hidden>
+<summary class="radio-summary"><span class="radio-title">Forcer la vitesse</span><small id="forceStatus" hidden></small></summary>
+<form id="forceForm" class="details">
 <label for="forceSpeed">Vitesse cible · <output id="forceValue" for="forceSpeed">—</output></label>
 <input id="forceSpeed" type="range" min="0" max="100" value="0" step="1" disabled aria-describedby="forceHint">
 <p class="note" id="forceHint">Le forçage se termine au prochain arrêt calculé qui suit une demande de ventilation.</p>
 <div class="buttons"><button id="forceSubmit" type="submit" disabled>Forcer la vitesse</button>
 <button id="forceStop" type="button" disabled hidden>Stop</button><p class="note" id="motorControlMessage" role="status"></p></div>
-</form></section>
-<section class="box details" id="probePanel" hidden><div class="line"><h2>Météo Probe</h2><small id="probeStatus" role="status">En attente…</small></div>
+</form></details>
+<details class="box details" id="probePanel" hidden><summary class="radio-summary"><span class="radio-title">Météo Probe</span><small id="probeStatus" role="status">En attente…</small></summary>
 <p class="note">Dernière mesure · <span id="probeAge">—</span></p>
 <form id="probeForm" class="details">
 <div class="probe-fields"><div><label for="probeHost">Nom DNS du serveur Probe</label><input id="probeHost" maxlength="95" placeholder="probe.lan" autocomplete="off" spellcheck="false"></div>
@@ -91,7 +96,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <p class="note" id="probeStationsStatus" role="status"></p>
 <div class="probe-actions"><div class="buttons"><button id="probeSave" type="submit">Enregistrer</button><p class="note" id="probeMessage" role="status"></p></div>
 <p class="note probe-links"><a href="/api/probe/diagnostic">Requêtes et réponses Probe</a> · <a href="/api/probe/series">Suivi des séries Probe</a></p></div>
-</form></section>
+</form></details>
 <details class="box details" id="regulationPanel" hidden>
 <summary class="radio-summary season-summary"><span class="radio-title">Mode saisonnier</span><a class="season-history" href="/historique">Historique et prévisions</a></summary>
 <dl><div><dt>Mode calculé</dt><dd id="seasonMode">—</dd></div>
@@ -117,9 +122,7 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <option value="4">Probe → Sans fil → Filaire</option>
 <option value="5">Probe → Filaire → Sans fil</option>
 </select><p class="note" id="indoorPriorityMessage" role="status"></p>
-<div class="target-layout"><form id="targetForm"><label for="temperatureTarget">Température intérieure souhaitée (°C)</label>
-<input id="temperatureTarget" type="number" min="0" max="50" step="0.1" required style="max-width:210px">
-<div class="buttons"><button id="targetSave" type="submit">Enregistrer</button><p class="note" id="targetMessage" role="status"></p></div></form>
+<div class="target-layout">
 <figure class="simulation"><figcaption>Simulation de la vitesse</figcaption>
 <div class="simulation-controls"><label for="simulationMode">Mode à simuler<select id="simulationMode">
 <option value="actuel">Conditions actuelles</option><option value="chauffage">Chauffage</option><option value="rafraichissement">Rafraîchissement</option>
@@ -340,6 +343,19 @@ function drawSpeedSimulation(){
  ctx.strokeStyle='#116552';ctx.lineWidth=2.5;ctx.lineJoin='round';ctx.beginPath();
  points.forEach((t,index)=>index?ctx.lineTo(x(t),y(speeds[index])):ctx.moveTo(x(t),y(speeds[index])));
  ctx.stroke();
+ const measuredInside=simulationRegulation.temperature_interieure_moteur_C;
+ if(Number.isFinite(measuredInside)){
+  const markerLabel='Intérieur actuel '+fmt(measuredInside)+' °C';
+  const inRange=measuredInside>=5&&measuredInside<=50;
+  simulationCanvas.setAttribute('aria-label',simulationCanvas.getAttribute('aria-label')+' Repère : '+markerLabel+(inRange?'.':' (hors graphique).'));
+  if(inRange){
+   const markerX=x(Math.round(measuredInside*100));
+   ctx.strokeStyle='#b4691d';ctx.lineWidth=1.5;ctx.setLineDash([5,4]);ctx.beginPath();
+   ctx.moveTo(markerX,top);ctx.lineTo(markerX,bottom);ctx.stroke();ctx.setLineDash([]);
+   ctx.fillStyle='#8c521b';ctx.font='11px system-ui';ctx.textAlign='left';ctx.textBaseline='bottom';
+   ctx.fillText(markerLabel,Math.max(left,Math.min(markerX+5,right-ctx.measureText(markerLabel).width)),top-4);
+  }
+ }
 }
 targetInput.oninput=()=>{targetEdited=true;drawSpeedSimulation()};
 simulationMode.onchange=()=>{
@@ -486,10 +502,9 @@ function renderMotorControl(m,live){
  const waiting=mode==='force_attente_cycle';
  const forced=waiting||mode==='force_cycle';
  const paused=mode==='pause';
- const seasonal={chauffage:'Chauffage',rafraichissement:'Rafraîchissement',equilibre:'Équilibre',
+ const seasonal={chauffage:'Chauffage',rafraichissement:'Climatisation',equilibre:'Équilibre',
   sans_consigne:'Consigne à renseigner',indisponible:'Mode saisonnier indisponible'};
- el('activeMotorMode').textContent=paused?'Pause':forced?'Vitesse forcée':
-  showing?(seasonal[m.regulation?.mode]??'Automatique'):'Mode en attente';
+ el('activeMotorMode').textContent='Mode : '+(showing?(seasonal[m.regulation?.mode]??'Indisponible'):'en attente');
  const toggle=el('motorModeToggle');
  toggle.hidden=!showing;
  toggle.setAttribute('aria-checked',String(!paused));

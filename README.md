@@ -9,6 +9,10 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.5.04
+
+L’accueil regroupe l’interrupteur Auto/Pause, le mode saisonnier préfixé par « Mode : » et le réglage de consigne sur la première ligne de la zone principale. La tension d’alimentation apparaît sous la maison. Les volets « Forcer la vitesse » et « Météo Probe » sont repliés par défaut. Le simulateur repère la température intérieure actuellement mesurée par une ligne verticale, même lorsqu’une autre température est simulée.
+
 ## Version 0.5.03
 
 La pente automatique est de 5 % du régime nominal par °C en chauffage (250 tr/min par °C) et de 15 % en rafraîchissement (750 tr/min par °C). Le simulateur reprend la pente du mode choisi et propose un curseur de température intérieure par pas de 0,5 °C.
