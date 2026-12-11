@@ -8,6 +8,14 @@ La 0.3.0 conserve les sorties au repos. Les séquences ci-dessous proviennent de
 
 L’étiquette de la VentiConnect indique **CGD12038HH12B**, **12 V CC**, **1,3 A**. Le tableau CGFAN donne **5 000 tr/min** pour la variante `CGD12038HH12X` de mêmes tension et courant. Le tableau public emploie le suffixe `X`. L’accueil prend ce régime comme référence pour la vitesse mesurée et publie la référence en tr/min dans `ventilateur_nominal_tr_min` dans le JSON détaillé. Ainsi, 2 500 tr/min s’affichent à 50 % du nominal. [Tableau CGFAN 12038](https://rdfans.com/wp-content/uploads/2024/10/12038E_data.jpg)
 
+## Estimation de débit et de puissance (0.5.09)
+
+Le [tableau CGFAN 12038E](https://rdfans.com/wp-content/uploads/2024/10/12038E_data.jpg) indique 5,142 m³/min (181,61 CFM) à 5 000 tr/min pour `CGD12038HH12X`, à 12 V / 1,3 A, contre le suffixe `B` sur l’étiquette installée. Cette valeur est un débit maximal à l’air libre ; les pertes de charge des gaines, du collecteur et des filtres ne sont pas connues. Le diamètre de 120 mm seul ne permet pas de déduire le débit. L’interface donne une estimation de référence, non une mesure du débit installé : `Q = 5,142 × régime mesuré / 5 000` en m³/min.
+
+La puissance thermique sensible vaut `P = ρ × cp × Q / 60 × ΔT`, avec `ρ = 1,2 kg/m³` et `cp = 1 005 J/(kg·K)`, soit `P = 20,1 × Q × ΔT` en W. Cette relation débit massique / différence de température est celle du bilan thermique de ventilation décrit par le [NIST](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=906045). À 5 000 tr/min et pour 10 °C d’écart, la référence donne environ 1 034 W.
+
+L’apport à la pièce utilise `T_air_entrant − T_intérieur`. L’air entrant mesuré près du moteur sert d’approximation de l’air insufflé dans la pièce ; les pertes en aval ne sont pas mesurées. Un résultat négatif est une chaleur retirée à la pièce. Le gain sur l’air extérieur utilise `T_air_entrant − T_extérieur_Probe`, avec un relevé Probe de moins de trois minutes. Le bilan s’écrit aussi `P_pièce = P_gain_extérieur − 20,1 × Q × (T_intérieur − T_extérieur)`. L’encart affiche l’écart intérieur/extérieur. Il n’intègre ni humidité, ni consommation électrique du ventilateur, ni cumul d’énergie en Wh. Sans mesure disponible, le résultat correspondant reste absent ; à régime nul, le débit forcé et sa puissance sont nuls.
+
 ## Signaux de commande
 
 | Signal | Observation dans le logiciel constructeur |

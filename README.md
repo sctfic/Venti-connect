@@ -9,6 +9,10 @@ VentiDiagnostic est un firmware expérimental indépendant pour une centrale Ven
 - [Ventilateur, compte-tours et surveillance de l’alimentation](doc/ventilateur.md)
 - [Format de `/RecupInfo` dans le firmware Boisurel](doc/recupinfo.md)
 
+## Version 0.5.09
+
+Un encart sous la maison estime le débit d’air en m³/min à partir du régime mesuré et la puissance thermique sensible en watts. La référence à l’air libre est de 5,142 m³/min à 5 000 tr/min, issue du tableau CGFAN de la variante CGD12038HH12X de même tension et courant que le ventilateur installé. Le débit réel dans les gaines reste à mesurer. L’apport à la pièce utilise l’écart air entrant − intérieur ; le gain par rapport à l’air extérieur utilise l’écart air entrant − extérieur Probe, disponible depuis moins de trois minutes. L’écart intérieur/extérieur est également affiché. Une valeur négative pour la pièce est présentée comme une chaleur retirée. Les lectures absentes ou la perte de connexion ne produisent pas de valeur estimée fictive.
+
 ## Version 0.5.08
 
 Le ΔT de pilotage utilise la température intérieure sélectionnée : collecteur − intérieur en chauffage, intérieur − collecteur en rafraîchissement. Les pentes restent respectivement de 5 % et 15 % du régime nominal par °C. La consigne conserve son rôle pour les seuils intérieurs de ±2 °C et le mode saisonnier. Le simulateur et l’équation affichée utilisent le même ΔT ; un échange utile peut démarrer même si le collecteur n’a pas franchi la consigne.

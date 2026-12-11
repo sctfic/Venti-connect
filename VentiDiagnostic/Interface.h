@@ -23,6 +23,7 @@ static const char homePage[] = UI_START R"HTML(
 .motor{padding:clamp(22px,4vw,42px)}.motor .caps{color:#a6d6c5}.motor h2{font-size:clamp(24px,4vw,42px);letter-spacing:-.035em;margin-top:8px;line-height:1.15}
 #rpm{font-variant-numeric:tabular-nums;margin:9px 0 18px;font-size:19px}.motor .note{color:#c7e1d9;max-width:265px}.house{width:100%;display:block}
 .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:16px}.cards h2{font-size:17px;font-weight:620}
+.air-estimate{margin-top:16px}.air-estimate h2{font-size:18px}.air-estimate dl{margin:12px 0;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px}.air-estimate dd{font-size:22px}.air-estimate details{margin-top:8px;font-size:13px;color:#516562}.air-estimate summary{cursor:pointer}.air-estimate .note{overflow-wrap:anywhere}
 .num{font-size:clamp(32px,4vw,46px);font-variant-numeric:tabular-nums;letter-spacing:-.045em;font-weight:620;margin:10px 0 4px}
 .num span{font-size:21px;letter-spacing:0;font-weight:450}.point{display:inline-grid;place-items:center;border-radius:50%;width:25px;height:25px;margin-right:8px;font-size:13px}
 .roof{background:#f6d1af}.inlet{background:#a1dfd0}.inside{background:#cae4fb}
@@ -74,6 +75,12 @@ dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:18p
 <g id="blades"><use href="#blade"/><use href="#blade" transform="rotate(90 306 131)"/><use href="#blade" transform="rotate(180 306 131)"/><use href="#blade" transform="rotate(270 306 131)"/></g><circle cx="306" cy="131" r="5" fill="#9de6c3"/>
 <circle cx="219" cy="97" r="23" fill="#f6d1af"/><circle cx="355" cy="94" r="23" fill="#a1dfd0"/><circle cx="326" cy="199" r="23" fill="#cae4fb"/>
 <g text-anchor="middle" dominant-baseline="central" fill="#193f43" font-size="12" font-weight="700"><text id="houseRoof" x="219" y="97">—</text><text id="houseAir" x="355" y="94">—</text><text id="houseInside" x="326" y="199">—</text></g></svg><figcaption class="note"><span>Alimentation · <button id="supplyVoltage" type="button" aria-haspopup="dialog" aria-controls="supplyDialog">—</button></span><span id="fresh" role="status">Lecture des mesures…</span><span id="supplyAckMessage" role="status"></span></figcaption></figure></section>
+<section class="box air-estimate" aria-labelledby="airEstimateTitle"><h2 id="airEstimateTitle">Débit et puissance thermique estimés</h2><dl>
+<div><dt>Débit d’air</dt><dd id="estimatedFlow">—</dd></div>
+<div><dt id="estimatedHeatLabel">Apport à la pièce</dt><dd id="estimatedHeat">—</dd></div>
+<div><dt>Gain air entrant / extérieur</dt><dd id="estimatedOutdoorGain">—</dd></div></dl>
+<p class="note" id="estimateTemperatures">En attente des mesures.</p><p class="note">Estimation à l’air libre : les gaines et filtres réduisent le débit réel.</p>
+<details><summary>Hypothèses du calcul</summary><p>Ventilateur 120 mm : référence CGFAN CGD12038HH12X, 5,142 m³/min à 5 000 tr/min. Débit proportionnel au régime mesuré. Puissance sensible = 20,1 × débit (m³/min) × écart de température (°C), avec une masse volumique de 1,2 kg/m³ et une capacité thermique de 1 005 J/(kg·°C). L’air entrant au moteur sert d’approximation de l’air insufflé ; les pertes en gaines et la consommation électrique ne sont pas déduites. L’extérieur provient de Probe, avec un relevé de moins de trois minutes. Watts instantanés, sans cumul en Wh. <a href="https://rdfans.com/wp-content/uploads/2024/10/12038E_data.jpg" target="_blank" rel="noreferrer">Tableau CGFAN ↗</a></p></details></section>
 <section class="cards">
 <article class="box"><h2><span class="point roof">1</span>Sonde collecteur thermique</h2><p class="num"><b id="roof">—</b> <span>°C</span></p><p class="note" id="roofNote">Thermistance du collecteur</p></article>
 <article class="box"><h2><span class="point inlet">2</span>Sonde de flux moteur</h2><p class="num"><b id="air">—</b> <span>°C</span></p><p class="note" id="airNote">Air entrant</p></article>
@@ -513,7 +520,39 @@ supplyDialog.addEventListener('close',async()=>{
   supplySeen=Math.max(supplySeen,seen);renderSupplyWarning(lastSupplyHistory);el('supplyAckMessage').textContent='';
  }catch{el('supplyAckMessage').textContent='Consultation non enregistrée. Réessaie en ouvrant les alertes.'}
 });
+const fanFlowModel={referenceRpm:5000,referenceM3Min:5.142,airDensity:1.2,heatCapacity:1005};
+function estimateAirPerformance(m,live){
+ const rpm=m.ventilateur_tr_min;
+ const flow=live&&Number.isFinite(rpm)&&rpm>=0?fanFlowModel.referenceM3Min*rpm/fanFlowModel.referenceRpm:null;
+ const inside=m.regulation?.temperature_interieure_moteur_C;
+ const incoming=m.air_entrant?.temperature_C;
+ const probe=m.probe;
+ const outside=live&&Number.isFinite(probe?.age_ms)&&probe.age_ms>=0&&probe.age_ms<=180000&&Number.isFinite(probe.temperature_exterieure_C)?probe.temperature_exterieure_C:null;
+ const watts=delta=>flow===null?null:flow===0?0:Number.isFinite(delta)?fanFlowModel.airDensity*fanFlowModel.heatCapacity*flow*delta/60:null;
+ return {flow,inside,incoming,outside,
+  roomDelta:live&&Number.isFinite(incoming)&&Number.isFinite(inside)?incoming-inside:null,
+  outdoorDelta:outside!==null&&Number.isFinite(inside)?inside-outside:null,
+  roomWatts:watts(Number.isFinite(incoming)&&Number.isFinite(inside)?incoming-inside:null),
+  outdoorGainWatts:watts(outside!==null&&Number.isFinite(incoming)?incoming-outside:null)};
+}
+function renderAirPerformance(m,live){
+ const e=estimateAirPerformance(m,live);
+ el('estimatedFlow').textContent=e.flow===null?'—':e.flow.toLocaleString('fr-FR',{maximumFractionDigits:2})+' m³/min';
+ el('estimatedHeatLabel').textContent=e.roomWatts!==null&&e.roomWatts<0?'Chaleur retirée à la pièce':'Apport à la pièce';
+ el('estimatedHeat').textContent=e.roomWatts===null?'—':Math.round(Math.abs(e.roomWatts)).toLocaleString('fr-FR')+' W';
+ el('estimatedOutdoorGain').textContent=e.outdoorGainWatts===null?'—':(e.outdoorGainWatts>0?'+':'')+Math.round(e.outdoorGainWatts).toLocaleString('fr-FR')+' W';
+ const parts=[];
+ if(!live)parts.push('Connexion interrompue : estimation indisponible.');
+ else{
+  if(Number.isFinite(e.inside))parts.push('Intérieur '+fmt(e.inside)+' °C');
+  if(Number.isFinite(e.incoming))parts.push('Air entrant '+fmt(e.incoming)+' °C');else parts.push('Température d’air entrant indisponible');
+  if(e.outside!==null)parts.push('Extérieur Probe '+fmt(e.outside)+' °C · ΔT intérieur/extérieur '+fmt(e.outdoorDelta)+' °C');else parts.push('Extérieur Probe indisponible');
+  if(e.flow===0)parts.push('Ventilateur à l’arrêt');
+ }
+ el('estimateTemperatures').textContent=parts.join(' · ');
+}
 function render(m,live,snapshotRevision=targetSavedRevision){
+ renderAirPerformance(m,live);
  renderRadio(m.radio,live);
  renderProbe(m.probe,live);
  renderRegulation(m.regulation,m.probe?.station,live,m.ventilateur_tr_min,snapshotRevision);
